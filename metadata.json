@@ -1,0 +1,6 @@
+{
+  "name": "V8 service - СТО Київ (вул. Волинська, 65)",
+  "description": "Telegram-бот автосервісу V8 service у Києві: онлайн-запис на ремонт, розпізнавання VIN-коду, маршрут на карті та пульт майстра.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
