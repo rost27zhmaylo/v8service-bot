@@ -64,10 +64,11 @@ services:
         max-size: "10m"
         max-file: "3"`;
 
-  const envFileCode = `CLIENT_BOT_TOKEN="ВАШ_ТОКЕН_КЛІЄНТСЬКОГО_БОТА_ВІД_BOTFATHER"
-MASTER_BOT_TOKEN="ВАШ_ТОКЕН_МАЙСТЕР_БОТА_ВІД_BOTFATHER"
-MASTER_CHAT_ID="ВАШ_TELEGRAM_CHAT_ID" # Отримайте в @userinfobot
-GEMINI_API_KEY="ВАШ_КЛЮЧ_GEMINI" # Для розумної AI-діагностики`;
+  const envFileCode = `BOT_TOKEN="7973274582:AAEdpS7tjNeQEMXoymVBp2I0rp3ggsgG7jM"
+MASTER_CHAT_ID="6719507893"
+PORT=3000
+# Опціонально для розумної AI-діагностики від Gemini:
+GEMINI_API_KEY=""`;
 
   return (
     <div className="max-w-5xl mx-auto space-y-6">

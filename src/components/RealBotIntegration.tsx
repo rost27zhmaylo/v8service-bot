@@ -12,6 +12,9 @@ import {
   Copy,
   Check,
   Zap,
+  HelpCircle,
+  Users,
+  ShieldCheck,
 } from 'lucide-react';
 
 interface RealBotIntegrationProps {
@@ -20,30 +23,45 @@ interface RealBotIntegrationProps {
 }
 
 export const RealBotIntegration: React.FC<RealBotIntegrationProps> = ({ bot, setBot }) => {
-  const [tokenInput, setTokenInput] = useState(bot.token || '');
+  const [tokenInput, setTokenInput] = useState(bot.token || '7973274582:AAEdpS7tjNeQEMXoymVBp2I0rp3ggsgG7jM');
   const [isVerifying, setIsVerifying] = useState(false);
   const [verifyError, setVerifyError] = useState<string | null>(null);
   const [verifySuccess, setVerifySuccess] = useState<string | null>(null);
 
-  // Broadcast test states
-  const [targetChatId, setTargetChatId] = useState('');
-  const [broadcastText, setBroadcastText] = useState('👋 Привет из студии TeleForge! Ваш бот успешно подключен.');
+  // Broadcast / Direct message test
+  const [targetChatId, setTargetChatId] = useState('6719507893');
+  const [broadcastText, setBroadcastText] = useState('👋 Вітаємо з автосервісу V8 service (Київ, вул. Волинська, 65)! Бот успішно підключено до вашого облікового запису.');
   const [isSending, setIsSending] = useState(false);
   const [sendResult, setSendResult] = useState<string | null>(null);
+  const [isPinging, setIsPinging] = useState(false);
+  const [pingResult, setPingResult] = useState<string | null>(null);
 
-  // Webhook states
-  const [isSettingWebhook, setIsSettingWebhook] = useState(false);
-  const [webhookStatus, setWebhookStatus] = useState<string | null>(null);
-  const [copiedWebhook, setCopiedWebhook] = useState(false);
+  const handleTestMasterPing = async () => {
+    setIsPinging(true);
+    setPingResult(null);
+    try {
+      const res = await fetch('/api/telegram/test-master-ping', { method: 'POST' });
+      const data = await res.json();
+      if (data.ok) {
+        setPingResult('✅ Тестове сповіщення успішно надіслано на ваш Telegram (ID: 6719507893)! Перевірте чат бота.');
+      } else {
+        setPingResult(`❌ Помилка: ${data.error || 'Не вдалося надіслати'}`);
+      }
+    } catch (e: any) {
+      setPingResult(`❌ Помилка: ${e.message}`);
+    } finally {
+      setIsPinging(false);
+    }
+  };
 
   const defaultWebhookUrl = typeof window !== 'undefined'
-    ? `${window.location.origin}/api/telegram/webhook/${bot.id}`
-    : `https://my-app.run.app/api/telegram/webhook/${bot.id}`;
+    ? `${window.location.origin}/api/telegram/webhook/client`
+    : `https://my-app.run.app/api/telegram/webhook/client`;
 
   const handleVerifyToken = async () => {
     const trimmed = tokenInput.trim();
     if (!trimmed) {
-      setVerifyError('Пожалуйста, введите токен бота от @BotFather.');
+      setVerifyError('Будь ласка, вставте токен бота від @BotFather.');
       return;
     }
 
@@ -60,7 +78,7 @@ export const RealBotIntegration: React.FC<RealBotIntegrationProps> = ({ bot, set
       const data = await res.json();
 
       if (data.ok && data.result) {
-        setVerifySuccess(`Бот @${data.result.username} (${data.result.first_name}) успешно подтвержден!`);
+        setVerifySuccess(`Бот @${data.result.username} (${data.result.first_name}) успішно перевірений та підключений!`);
         setBot((prev) => ({
           ...prev,
           token: trimmed,
@@ -70,73 +88,23 @@ export const RealBotIntegration: React.FC<RealBotIntegrationProps> = ({ bot, set
           verifiedInfo: data.result,
         }));
       } else {
-        setVerifyError(data.description || 'Неверный токен бота. Проверьте правильность в @BotFather.');
+        setVerifyError(data.description || 'Невірний токен бота. Перевірте його в @BotFather.');
         setBot((prev) => ({ ...prev, isVerified: false }));
       }
     } catch (err: any) {
-      setVerifyError(err.message || 'Ошибка связи с сервером при проверке.');
+      setVerifyError(err.message || 'Помилка зв\'язку з Telegram API.');
     } finally {
       setIsVerifying(false);
     }
   };
 
-  const handleSetWebhook = async () => {
-    if (!bot.token) {
-      alert('Сначала укажите и подтвердите токен бота.');
-      return;
-    }
-
-    setIsSettingWebhook(true);
-    setWebhookStatus(null);
-
-    try {
-      const res = await fetch('/api/telegram/set-webhook', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          token: bot.token,
-          webhookUrl: defaultWebhookUrl,
-        }),
-      });
-      const data = await res.json();
-
-      if (data.ok) {
-        setWebhookStatus('✅ Webhook успешно зарегистрирован в Telegram!');
-      } else {
-        setWebhookStatus(`❌ Ошибка Telegram: ${data.description}`);
-      }
-    } catch (err: any) {
-      setWebhookStatus(`❌ Ошибка: ${err.message}`);
-    } finally {
-      setIsSettingWebhook(false);
-    }
-  };
-
-  const handleDeleteWebhook = async () => {
-    if (!bot.token) return;
-
-    try {
-      const res = await fetch('/api/telegram/delete-webhook', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token: bot.token }),
-      });
-      const data = await res.json();
-      if (data.ok) {
-        setWebhookStatus('ℹ️ Webhook удален (теперь можно использовать Long Polling).');
-      }
-    } catch (err: any) {
-      setWebhookStatus(`❌ Ошибка: ${err.message}`);
-    }
-  };
-
   const handleSendDirectMessage = async () => {
     if (!bot.token) {
-      alert('Сначала подтвердите токен бота.');
+      alert('Спочатку введіть і перевірте токен бота.');
       return;
     }
     if (!targetChatId.trim()) {
-      alert('Укажите ваш Chat ID в Telegram.');
+      alert('Вкажіть ваш Telegram Chat ID (отримайте у @userinfobot).');
       return;
     }
 
@@ -156,89 +124,136 @@ export const RealBotIntegration: React.FC<RealBotIntegrationProps> = ({ bot, set
       const data = await res.json();
 
       if (data.ok) {
-        setSendResult(`✅ Сообщение успешно доставлено (Message ID: ${data.result.message_id})! Проверьте Telegram.`);
+        setSendResult(`✅ Повідомлення успішно надіслано в Telegram (Message ID: ${data.result.message_id})! Перевірте ваші приватні повідомлення.`);
       } else {
-        setSendResult(`❌ Ошибка: ${data.description}. Убедитесь, что вы предварительно нажали /start в этом боте.`);
+        setSendResult(`❌ Помилка: ${data.description}. Важливо: обов'язково попередньо зайдіть у свого бота і натисніть /start, щоб бот мав право писати вам.`);
       }
     } catch (err: any) {
-      setSendResult(`❌ Ошибка отправки: ${err.message}`);
+      setSendResult(`❌ Помилка надсилання: ${err.message}`);
     } finally {
       setIsSending(false);
     }
   };
 
-  const copyToClipboard = (text: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedWebhook(true);
-    setTimeout(() => setCopiedWebhook(false), 2000);
-  };
-
   return (
     <div className="max-w-5xl mx-auto space-y-6">
-      {/* Step by step guide to BotFather */}
-      <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-4">
-        <div className="flex items-center justify-between">
-          <div>
-            <h3 className="text-base font-semibold text-white flex items-center gap-2">
-              <Zap className="w-4 h-4 text-sky-400" />
-              <span>Как создать бота и получить токен за 1 минуту</span>
-            </h3>
-            <p className="text-xs text-slate-400 mt-0.5">
-              Все Telegram-боты регистрируются через официального системного бота Telegram — @BotFather.
-            </p>
+      {/* Active Connected Bot Status Card */}
+      <div className="p-5 rounded-2xl bg-gradient-to-r from-emerald-500/10 via-slate-900 to-sky-500/10 border border-emerald-500/30 space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-emerald-500/20 border border-emerald-500/30 flex items-center justify-center text-emerald-400 shrink-0">
+              <Zap className="w-5 h-5 animate-pulse" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="font-bold text-white text-sm">Ваш Telegram-бот підключений та активний!</span>
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+                  ONLINE 🟢
+                </span>
+              </div>
+              <p className="text-xs text-slate-300 mt-0.5">
+                Бот: <a href="https://t.me/V8ServiceReminderBot" target="_blank" rel="noreferrer" className="text-sky-400 font-mono font-bold hover:underline">@V8ServiceReminderBot</a> (ID: 7973274582) · Майстер-чат: <span className="font-mono text-emerald-400 font-bold">6719507893</span> (Ростислав)
+              </p>
+            </div>
           </div>
 
-          <a
-            href="https://t.me/BotFather"
-            target="_blank"
-            rel="noreferrer"
-            className="px-3.5 py-1.5 text-xs font-semibold bg-sky-500/10 text-sky-400 border border-sky-500/30 rounded-lg hover:bg-sky-500/20 transition-colors flex items-center gap-1.5 shrink-0"
-          >
-            <span>Открыть @BotFather</span>
-            <ExternalLink className="w-3.5 h-3.5" />
-          </a>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={handleTestMasterPing}
+              disabled={isPinging}
+              className="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs transition-colors flex items-center gap-1.5 shadow-sm disabled:opacity-50"
+            >
+              <Send className="w-3.5 h-3.5" />
+              <span>{isPinging ? 'Надсилання...' : 'Тестовий пінг у Telegram'}</span>
+            </button>
+            <a
+              href="https://t.me/V8ServiceReminderBot"
+              target="_blank"
+              rel="noreferrer"
+              className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-medium text-xs transition-colors flex items-center gap-1.5 border border-slate-700"
+            >
+              <span>Відкрити бота</span>
+              <ExternalLink className="w-3 h-3 text-sky-400" />
+            </a>
+          </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
-          <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800/80 space-y-1">
-            <span className="text-sky-400 font-mono font-bold">Шаг 1</span>
-            <p className="font-semibold text-white">Запустите BotFather</p>
-            <p className="text-slate-400 text-[11px] leading-relaxed">
-              Найдите в Telegram контакт <code>@BotFather</code> и отправьте команду <code>/start</code>.
-            </p>
+        {pingResult && (
+          <div className="p-3 rounded-xl bg-slate-950/80 border border-slate-800 text-xs text-slate-200">
+            {pingResult}
+          </div>
+        )}
+      </div>
+
+      {/* Guide where to get Token and Chat ID */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+        {/* Where to get Token */}
+        <div className="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="font-bold text-white text-sm flex items-center gap-2">
+              <Key className="w-4 h-4 text-amber-400" />
+              <span>1. Де взяти ТОКЕН бота</span>
+            </h3>
+            <a
+              href="https://t.me/BotFather"
+              target="_blank"
+              rel="noreferrer"
+              className="text-sky-400 hover:underline flex items-center gap-1 text-[11px]"
+            >
+              <span>@BotFather</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
           </div>
 
-          <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800/80 space-y-1">
-            <span className="text-sky-400 font-mono font-bold">Шаг 2</span>
-            <p className="font-semibold text-white">Создайте нового бота</p>
-            <p className="text-slate-400 text-[11px] leading-relaxed">
-              Отправьте команду <code>/newbot</code>.
-            </p>
+          <ol className="list-decimal pl-4 space-y-1.5 text-slate-300 leading-relaxed">
+            <li>Відкрийте Telegram та знайдіть офіційного бота <b>@BotFather</b> (з синьою галочкою).</li>
+            <li>Надішліть команду: <code>/mybots</code></li>
+            <li>Оберіть вашого створеного бота зі списку.</li>
+            <li>Натисніть кнопку <b>API Token</b>.</li>
+            <li>Скопіюйте довгий рядок вигляду:
+              <div className="mt-1 p-2 bg-slate-950 font-mono text-[11px] text-amber-300 rounded-lg border border-slate-800 break-all select-all">
+                1234567890:AAHdkjshf873y4kjhskdfjhskdf
+              </div>
+            </li>
+          </ol>
+        </div>
+
+        {/* Where to get Chat ID */}
+        <div className="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="font-bold text-white text-sm flex items-center gap-2">
+              <Users className="w-4 h-4 text-emerald-400" />
+              <span>2. Де взяти ваш CHAT ID</span>
+            </h3>
+            <a
+              href="https://t.me/userinfobot"
+              target="_blank"
+              rel="noreferrer"
+              className="text-sky-400 hover:underline flex items-center gap-1 text-[11px]"
+            >
+              <span>@userinfobot</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
           </div>
 
-          <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800/80 space-y-1">
-            <span className="text-sky-400 font-mono font-bold">Шаг 3</span>
-            <p className="font-semibold text-white">Придумайте имя</p>
-            <p className="text-slate-400 text-[11px] leading-relaxed">
-              Укажите название и юзернейм (например, <code>super_helper_bot</code>).
-            </p>
-          </div>
-
-          <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800/80 space-y-1">
-            <span className="text-sky-400 font-mono font-bold">Шаг 4</span>
-            <p className="font-semibold text-white">Скопируйте токен</p>
-            <p className="text-slate-400 text-[11px] leading-relaxed">
-              Скопируйте строку HTTP API токена и вставьте в поле ниже.
-            </p>
-          </div>
+          <ol className="list-decimal pl-4 space-y-1.5 text-slate-300 leading-relaxed">
+            <li>Відкрийте в Telegram перевіреного бота <b>@userinfobot</b>.</li>
+            <li>Натисніть кнопку <b>Start / Запустити</b>.</li>
+            <li>Бот відповість повідомленням з вашим цифровим ID:
+              <div className="mt-1 p-2 bg-slate-950 font-mono text-[11px] text-emerald-300 rounded-lg border border-slate-800 select-all">
+                Id: 876543210
+              </div>
+            </li>
+            <li>Цей номер вказується як <code>MASTER_CHAT_ID</code> — на нього бот надсилатиме заявки клієнтів!</li>
+          </ol>
         </div>
       </div>
 
-      {/* Token input card */}
+      {/* Token Input and Live Verification */}
       <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-4">
         <h3 className="text-sm font-semibold text-white flex items-center gap-2">
           <Key className="w-4 h-4 text-sky-400" />
-          <span>Подключение Telegram Bot Token</span>
+          <span>Підключення та перевірка токена вашого бота</span>
         </h3>
 
         <div className="flex flex-col sm:flex-row gap-3">
@@ -247,7 +262,7 @@ export const RealBotIntegration: React.FC<RealBotIntegrationProps> = ({ bot, set
               type="text"
               value={tokenInput}
               onChange={(e) => setTokenInput(e.target.value)}
-              placeholder="123456789:ABCdefGhIJKlmNoPQRsTUVwxyZ..."
+              placeholder="1234567890:AAHdkjshf873y4kjhskdfjhskdf..."
               className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-xs font-mono text-white focus:outline-none focus:border-sky-500"
             />
           </div>
@@ -260,12 +275,12 @@ export const RealBotIntegration: React.FC<RealBotIntegrationProps> = ({ bot, set
             {isVerifying ? (
               <>
                 <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                <span>Проверка...</span>
+                <span>Перевірка в Telegram...</span>
               </>
             ) : (
               <>
                 <CheckCircle2 className="w-3.5 h-3.5" />
-                <span>Проверить и подключить</span>
+                <span>Підключити та перевірити</span>
               </>
             )}
           </button>
@@ -286,9 +301,9 @@ export const RealBotIntegration: React.FC<RealBotIntegrationProps> = ({ bot, set
         )}
 
         {bot.isVerified && bot.verifiedInfo && (
-          <div className="mt-4 p-4 rounded-xl bg-slate-950 border border-slate-800 text-xs space-y-2">
+          <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 text-xs space-y-2">
             <div className="text-slate-400 font-semibold uppercase tracking-wider text-[10px]">
-              Параметры подтвержденного бота:
+              Параметри підключеного Telegram-бота:
             </div>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-slate-300">
               <div>
@@ -298,107 +313,49 @@ export const RealBotIntegration: React.FC<RealBotIntegrationProps> = ({ bot, set
                 Юзернейм: <b className="text-sky-400 font-mono">@{bot.verifiedInfo.username}</b>
               </div>
               <div>
-                Имя: <b className="text-white">{bot.verifiedInfo.first_name}</b>
+                Ім'я: <b className="text-white">{bot.verifiedInfo.first_name}</b>
               </div>
               <div>
-                Статус: <b className="text-emerald-400">Онлайн</b>
+                Статус: <b className="text-emerald-400">Підключено до V8 service</b>
               </div>
             </div>
           </div>
         )}
       </div>
 
-      {/* Webhook & Polling section */}
-      <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-4">
-        <div className="flex items-center justify-between">
-          <div>
-            <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-              <Radio className="w-4 h-4 text-indigo-400" />
-              <span>Шлюз Webhook (Прием реальных сообщений из Telegram)</span>
-            </h3>
-            <p className="text-xs text-slate-400 mt-0.5">
-              Установите Webhook, чтобы сервер мгновенно получал сообщения пользователей из официального Telegram приложения.
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2 bg-slate-950 p-2.5 rounded-xl border border-slate-800">
-          <input
-            type="text"
-            readOnly
-            value={defaultWebhookUrl}
-            className="flex-1 bg-transparent text-xs font-mono text-slate-300 focus:outline-none"
-          />
-          <button
-            onClick={() => copyToClipboard(defaultWebhookUrl)}
-            className="p-1.5 text-slate-400 hover:text-white rounded-lg transition-colors"
-            title="Скопировать Webhook URL"
-          >
-            {copiedWebhook ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
-          </button>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-3">
-          <button
-            onClick={handleSetWebhook}
-            disabled={!bot.token || isSettingWebhook}
-            className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-medium text-xs rounded-xl transition-colors flex items-center gap-2"
-          >
-            <Radio className="w-3.5 h-3.5" />
-            <span>Установить Webhook на этот сервер</span>
-          </button>
-
-          <button
-            onClick={handleDeleteWebhook}
-            disabled={!bot.token}
-            className="px-4 py-2 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-300 font-medium text-xs rounded-xl transition-colors flex items-center gap-2"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-            <span>Сбросить Webhook</span>
-          </button>
-        </div>
-
-        {webhookStatus && (
-          <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-300">
-            {webhookStatus}
-          </div>
-        )}
-      </div>
-
-      {/* Direct broadcast / message sender tool */}
+      {/* Test Direct Message to your Telegram account */}
       <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-4">
         <h3 className="text-sm font-semibold text-white flex items-center gap-2">
           <Send className="w-4 h-4 text-sky-400" />
-          <span>Тестовая отправка сообщения в реальный Telegram чат</span>
+          <span>Тест зв'язку: Відправити повідомлення на ваш Telegram Chat ID</span>
         </h3>
         <p className="text-xs text-slate-400">
-          Отправьте пробное сообщение прямо на свой аккаунт или в тестовую группу. Узнать свой Chat ID можно в боте <code>@userinfobot</code>.
+          Введіть ваш Chat ID (з бота <code>@userinfobot</code>) та натисніть «Надіслати», щоб переконатися, що бот успішно пише вам у приватні повідомлення.
         </p>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
           <div>
             <label className="block text-xs font-medium text-slate-300 mb-1">
-              Telegram Chat ID
+              Ваш Telegram Chat ID
             </label>
             <input
               type="text"
               value={targetChatId}
               onChange={(e) => setTargetChatId(e.target.value)}
-              placeholder="Например: 12345678"
+              placeholder="Наприклад: 876543210"
               className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-xs font-mono text-white focus:outline-none focus:border-sky-500"
             />
           </div>
 
           <div className="md:col-span-2">
             <label className="block text-xs font-medium text-slate-300 mb-1">
-              Текст сообщения
+              Текст тестового повідомлення
             </label>
             <div className="flex gap-2">
               <input
                 type="text"
                 value={broadcastText}
                 onChange={(e) => setBroadcastText(e.target.value)}
-                placeholder="Привет из TeleForge!"
                 className="flex-1 px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-xs text-white focus:outline-none focus:border-sky-500"
               />
               <button
@@ -407,7 +364,7 @@ export const RealBotIntegration: React.FC<RealBotIntegrationProps> = ({ bot, set
                 className="px-4 py-2 bg-sky-500 hover:bg-sky-400 disabled:opacity-50 text-white font-semibold text-xs rounded-lg transition-colors flex items-center gap-1.5 shrink-0"
               >
                 <Send className="w-3.5 h-3.5" />
-                <span>Отправить</span>
+                <span>Надіслати тест</span>
               </button>
             </div>
           </div>
