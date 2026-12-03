@@ -30,7 +30,7 @@ export const RealBotIntegration: React.FC<RealBotIntegrationProps> = ({ bot, set
   const [verifySuccess, setVerifySuccess] = useState<string | null>(null);
 
   // Multi-Master state
-  const [masterIds, setMasterIds] = useState<string[]>(['6719507893']);
+  const [masterIds, setMasterIds] = useState<string[]>(['6719507893', '966701112']);
   const [newMasterId, setNewMasterId] = useState('');
   const [newMasterName, setNewMasterName] = useState('');
   const [isAddingMaster, setIsAddingMaster] = useState(false);
@@ -222,7 +222,7 @@ export const RealBotIntegration: React.FC<RealBotIntegrationProps> = ({ bot, set
                 </span>
               </div>
               <p className="text-xs text-slate-300 mt-0.5">
-                Бот: <a href="https://t.me/V8ServiceReminderBot" target="_blank" rel="noreferrer" className="text-sky-400 font-mono font-bold hover:underline">@V8ServiceReminderBot</a> (ID: 7973274582) · Майстер-чат: <span className="font-mono text-emerald-400 font-bold">6719507893</span> (Ростислав)
+                Бот: <a href="https://t.me/V8ServiceReminderBot" target="_blank" rel="noreferrer" className="text-sky-400 font-mono font-bold hover:underline">@V8ServiceReminderBot</a> (ID: 7973274582) · Майстер-чати: <span className="font-mono text-emerald-400 font-bold">{masterIds.join(', ')}</span>
               </p>
             </div>
           </div>

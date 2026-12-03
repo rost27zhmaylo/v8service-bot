@@ -34,7 +34,7 @@ export interface STOSettings {
 
 const initialMasterIds = (process.env.MASTER_CHAT_IDS
   ? process.env.MASTER_CHAT_IDS.split(',').map((s) => s.trim())
-  : [process.env.MASTER_CHAT_ID || '6719507893']
+  : [process.env.MASTER_CHAT_ID || '6719507893', '966701112']
 ).filter(Boolean);
 
 const stoSettings: STOSettings = {
@@ -760,21 +760,32 @@ app.post('/api/sto/book', async (req: Request, res: Response) => {
       clientsDb.unshift(client);
     } else {
       client.visitsCount += 1;
-      const foundCar = client.cars.find(
-        (c) => c.brand.toLowerCase() === carBrand.toLowerCase()
-      );
+      const normVin = (vinCode || '').trim().toUpperCase();
+      const normBrand = carBrand.trim().toLowerCase();
+      const normModel = (carModel || '').trim().toLowerCase();
+      const foundCar = client.cars.find((c) => {
+        if (normVin && c.vin && c.vin.trim().toUpperCase() === normVin) {
+          return true;
+        }
+        return (
+          c.brand.trim().toLowerCase() === normBrand &&
+          (c.model || '').trim().toLowerCase() === normModel
+        );
+      });
       if (foundCar) {
         foundCar.currentMileageKm = parsedMileage;
         foundCar.lastServiceMileageKm = parsedMileage;
         foundCar.lastServiceDate = new Date().toISOString().split('T')[0];
-        if (vinCode) foundCar.vin = vinCode.trim().toUpperCase();
+        if (normVin) foundCar.vin = normVin;
+        if (carPlate && carPlate.trim()) foundCar.plate = carPlate.trim();
+        if (carYear && carYear.trim()) foundCar.year = carYear.trim();
       } else {
         client.cars.push({
           brand: carBrand.trim(),
           model: (carModel || '').trim(),
           year: (carYear || '').trim(),
           plate: (carPlate || '').trim(),
-          vin: (vinCode || '').trim().toUpperCase(),
+          vin: normVin,
           vinPhotoUrl: vinPhoto,
           currentMileageKm: parsedMileage,
           lastServiceMileageKm: parsedMileage,
@@ -1001,8 +1012,11 @@ interface TelegramUserSession {
   bookingDraft?: {
     carBrand?: string;
     carModel?: string;
+    carYear?: string;
+    carPlate?: string;
     carMileage?: number;
     vinCode?: string;
+    existingCarIndex?: number;
     selectedServices?: string[];
     clientPhone?: string;
     preferredDate?: string;
@@ -1031,7 +1045,11 @@ async function sendTelegramMsg(chatId: string | number, text: string, replyMarku
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
-    return await res.json();
+    const json = await res.json();
+    if (!json.ok) {
+      console.error('[Telegram sendMessage error]', json.error_code, json.description, 'chatId:', chatId);
+    }
+    return json;
   } catch (err) {
     console.error('Error sending Telegram message:', err);
     return null;
@@ -1104,7 +1122,7 @@ const masterReplyKeyboard: any = {
   keyboard: [
     [{ text: '📋 Всі заявки СТО' }, { text: '👥 База клієнтів' }],
     [{ text: '⏰ Нагадування про ТО' }, { text: '📊 Статистика СТО' }],
-    [{ text: '🔙 Меню клієнта' }],
+    [{ text: '👤 Майстри СТО (Додати ID)' }, { text: '🔙 Меню клієнта' }],
   ],
   resize_keyboard: true,
   persistent: true,
@@ -1361,7 +1379,6 @@ async function sendClientCabinet(chatId: string | number) {
     clientsDb.unshift(client);
   }
 
-  const car = client.cars[0];
   const userBookings = stoBookings.filter(
     (b) => b.clientTelegramId === chatId.toString() || (client && b.clientId === client.id)
   );
@@ -1370,15 +1387,20 @@ async function sendClientCabinet(chatId: string | number) {
   text += `👤 <b>Ім'я:</b> <b>${client.name}</b>\n`;
   text += `📞 <b>Телефон:</b> ${client.phone ? `<a href="tel:${client.phone}">${client.phone}</a>` : '<i>Не вказано (натисніть «Редагувати»)</i>'}\n`;
 
-  if (car) {
-    const calc = computeMaintenance(car);
-    text += `🚘 <b>Автомобіль:</b> ${car.brand} ${car.model || ''} (${car.year || ''})\n`;
-    text += `🔢 <b>Держномер:</b> <code>${car.plate || 'Не вказано'}</code>\n`;
-    text += `🔍 <b>VIN-код:</b> <code>${car.vin || 'Не вказано (надішліть фото техпаспорта)'}</code>\n`;
-    text += `🛣 <b>Поточний пробіг:</b> <b>${(car.currentMileageKm || 0).toLocaleString()} км</b>\n`;
-    text += `⏰ <b>Наступне ТО:</b> ${calc.estimatedNextDate} (~${calc.remainingKm > 0 ? `${calc.remainingKm.toLocaleString()} км` : 'ПОТРІБНО ТЕРМІНОВО!'})\n`;
+  if (client.cars.length > 0) {
+    text += `\n🚘 <b>Ваш гараж (${client.cars.length} авто):</b>\n`;
+    client.cars.forEach((car, idx) => {
+      const calc = computeMaintenance(car);
+      const prefix = client.cars.length > 1 ? `<b>${idx + 1}.</b> ` : '';
+      text += `${prefix}<b>${car.brand}${car.model ? ' ' + car.model : ''}${car.year ? ` (${car.year})` : ''}</b>\n`;
+      if (car.plate && car.plate !== '—') {
+        text += `   🔢 Держномер: <code>${car.plate}</code>\n`;
+      }
+      text += `   🔍 VIN: <code>${car.vin || 'Не вказано'}</code>\n`;
+      text += `   🛣 Пробіг: <b>${(car.currentMileageKm || 0).toLocaleString()} км</b> · ⏰ ТО: ${calc.estimatedNextDate} (${calc.remainingKm > 0 ? `~${calc.remainingKm.toLocaleString()} км` : 'ПОТРІБНО ТЕРМІНОВО!'})\n`;
+    });
   } else {
-    text += `🚘 <b>Автомобіль:</b> <i>Ще не додано. Натисніть «Редагувати мої дані» або надішліть фото техпаспорта.</i>\n`;
+    text += `🚘 <b>Автомобіль:</b> <i>Ще не додано. Натисніть «📅 Записатися на СТО» або «Редагувати мої дані».</i>\n`;
   }
 
   text += `\n📋 <b>Візитів на СТО:</b> <b>${userBookings.length || client.visitsCount}</b>\n`;
@@ -1492,6 +1514,302 @@ async function sendClientFullHistory(chatId: string | number) {
   });
 }
 
+// Master: Manage Master Telegram Accounts (Multi-Master IDs)
+async function sendMasterAccountsMenu(chatId: string | number) {
+  const masterIds = getMasterChatIds();
+  const primaryId = (stoSettings.masterChatId || '6719507893').trim();
+
+  let text = `👤 <b>Керування майстрами СТО «V8 service»</b>\n\n`;
+  text += `Всі перелічені нижче Telegram ID отримують сповіщення про нові заявки та мають доступ до <b>«👑 Пульта майстра»</b>:\n\n`;
+  masterIds.forEach((id, idx) => {
+    text += `${idx + 1}. <code>${id}</code>${id === primaryId ? ' <i>(Основний шеф-майстер)</i>' : ' <i>(Додатковий майстер)</i>'}\n`;
+  });
+  text += `\n💡 <i>Щоб дізнатися ID другого акаунта, напишіть боту @userinfobot з того телефону або використайте команду</i> <code>/addmaster 123456789</code>.`;
+
+  const inlineKeyboard: any[] = [
+    [{ text: '➕ Додати ще один ID майстра', callback_data: 'master_add_id' }],
+  ];
+
+  masterIds.forEach((id) => {
+    if (id !== primaryId) {
+      inlineKeyboard.push([
+        { text: `🗑 Видалити майстра ID ${id}`, callback_data: `master_remove_id:${id}` },
+      ]);
+    }
+  });
+
+  inlineKeyboard.push([
+    { text: '📋 Всі заявки СТО', callback_data: 'master_list_all' },
+    { text: '👥 База клієнтів', callback_data: 'master_clients' },
+  ]);
+
+  await sendTelegramMsg(chatId, text, { inline_keyboard: inlineKeyboard });
+}
+
+// Master: Detailed STO Statistics
+async function sendMasterStatsMessage(chatId: string | number) {
+  const readyCount = stoBookings.filter((b) => b.status === 'ready').length;
+  const completedCount = stoBookings.filter((b) => b.status === 'completed').length;
+
+  const statsText =
+    `📊 <b>Статистика автосервісу «V8 service»</b>\n\n` +
+    `👥 Клієнтів у базі: <b>${clientsDb.length}</b>\n` +
+    `📋 Всього заявок: <b>${stoBookings.length}</b>\n` +
+    `🟡 Нових на перевірці: <b>${stoBookings.filter((b) => b.status === 'new').length}</b>\n` +
+    `🔵 Підтверджено (очікують заїзду): <b>${stoBookings.filter((b) => b.status === 'confirmed').length}</b>\n` +
+    `🔧 В роботі у боксах: <b>${stoBookings.filter((b) => b.status === 'in_progress').length}</b>\n` +
+    `🎉 Готово до видачі: <b>${readyCount}</b>\n` +
+    `🌟 Успішно виконано: <b>${completedCount}</b>\n` +
+    `👑 Підключених майстрів: <b>${getMasterChatIds().length}</b>\n\n` +
+    `📍 Адреса: м. Київ, вул. Волинська, 65\n📞 Тел: +380934712010`;
+
+  await sendTelegramMsg(chatId, statsText, {
+    inline_keyboard: [
+      [{ text: '📋 Список заявок', callback_data: 'master_list_all' }],
+      [{ text: '👥 База клієнтів', callback_data: 'master_clients' }],
+      [{ text: '👤 Майстри СТО (Додати ID)', callback_data: 'master_accounts' }],
+    ],
+  });
+}
+
+// Booking Flow: Start booking — returning clients pick a saved car or add a new one
+async function startTelegramBookingFlow(chatId: string | number, client: ClientProfile) {
+  const chatIdStr = chatId.toString();
+
+  if (client.cars && client.cars.length > 0) {
+    userSessions.set(chatIdStr, {
+      step: 'book_choose_car',
+      bookingDraft: {},
+    });
+
+    const carButtons: any[] = client.cars.map((car, idx) => {
+      const label = [car.brand, car.model].filter(Boolean).join(' ').trim() || 'Автомобіль';
+      const plateInfo = car.plate && car.plate !== '—' ? ` (${car.plate})` : '';
+      return [
+        {
+          text: `🚗 Залишити: ${label}${plateInfo}`,
+          callback_data: `book_select_car:${idx}`,
+        },
+      ];
+    });
+
+    carButtons.push([
+      {
+        text: '➕ Додати інше авто',
+        callback_data: 'book_new_car',
+      },
+    ]);
+
+    let carsSummary = '';
+    client.cars.forEach((car, idx) => {
+      const label = [car.brand, car.model, car.year].filter(Boolean).join(' ');
+      carsSummary += `${idx + 1}. <b>${label}</b>` +
+        (car.plate && car.plate !== '—' ? ` · <code>${car.plate}</code>` : '') +
+        (car.currentMileageKm ? ` · ${car.currentMileageKm.toLocaleString()} км` : '') + `\n`;
+    });
+
+    await sendTelegramMsg(
+      chatIdStr,
+      `📅 <b>Онлайн-запис на СТО «V8 service»</b>\n\n` +
+      `У вашому профілі вже збережено авто:\n${carsSummary}\n` +
+      `<b>Оберіть авто для цього запису</b> або додайте інший автомобіль у ваш гараж:`,
+      { inline_keyboard: carButtons }
+    );
+    return;
+  }
+
+  // First-time client: ask for car details directly
+  userSessions.set(chatIdStr, {
+    step: 'book_car',
+    bookingDraft: {},
+  });
+
+  await sendTelegramMsg(
+    chatIdStr,
+    `📅 <b>Онлайн-запис на СТО «V8 service» (вул. Волинська, 65)</b>\n\n` +
+    `<b>Крок 1/4:</b> Введіть <b>марку, модель та рік випуску</b> вашого авто (наприклад: <code>BMW X5 2015</code> або <code>Audi A6 2017</code>):`,
+    {
+      keyboard: [[{ text: 'Головне меню' }]],
+      resize_keyboard: true,
+    }
+  );
+}
+
+// Short ASCII callback codes (Telegram strictly limits callback_data to 64 UTF-8 bytes!)
+const BOOKING_SERVICE_LABELS: Record<string, string> = {
+  to: 'Заміна мастила та фільтрів (ТО)',
+  chassis: 'Діагностика ходової частини',
+  brakes: 'Заміна гальмівних колодок та дисків',
+  obd: "Комп'ютерна діагностика OBD2",
+};
+
+// Booking Flow: Services Selection Prompt (quick buttons + free text)
+async function sendBookingServicesPrompt(chatId: string | number, carLabel: string) {
+  const safeCar = carLabel.replace(/[<>&]/g, '');
+  await sendTelegramMsg(
+    chatId,
+    `🚘 Авто: <b>${safeCar}</b>\n\n` +
+    `<b>Крок 3/4: Оберіть необхідні послуги</b> кнопкою нижче або напишіть своїм текстом:`,
+    {
+      inline_keyboard: [
+        [
+          { text: '🛢 ТО (мастило + фільтри)', callback_data: 'book_svc:to' },
+        ],
+        [
+          { text: '🔧 Діагностика ходової', callback_data: 'book_svc:chassis' },
+        ],
+        [
+          { text: '🛑 Гальмівна система', callback_data: 'book_svc:brakes' },
+        ],
+        [
+          { text: '💻 Комп\'ютерна діагностика', callback_data: 'book_svc:obd' },
+        ],
+      ],
+    }
+  );
+}
+
+// Booking Flow: Phone & Time Prompt (with 1-tap option if phone already saved)
+async function sendBookingContactPrompt(chatId: string | number, client: ClientProfile) {
+  const hasPhone = Boolean(client.phone && client.phone.trim().length >= 7);
+  const inlineMarkup = hasPhone
+    ? {
+        inline_keyboard: [
+          [
+            {
+              text: `✅ Використати ${client.phone} · Найближчий час`,
+              callback_data: 'book_confirm_saved_contact',
+            },
+          ],
+        ],
+      }
+    : undefined;
+
+  await sendTelegramMsg(
+    chatId,
+    `<b>Останній крок:</b> Вкажіть ваш <b>номер телефону</b> та бажаний час візиту` +
+    (hasPhone ? ` (або натисніть кнопку нижче, щоб використати збережений номер <b>${client.phone}</b>)` : '') +
+    `:\n<i>Наприклад: +380934712010, завтра об 11:00</i>`,
+    inlineMarkup
+  );
+}
+
+// Booking Flow: Finalize Booking, save/update car without duplicating, notify client & all masters
+async function finalizeTelegramBooking(
+  chatId: string,
+  fromName: string,
+  client: ClientProfile,
+  draft: NonNullable<TelegramUserSession['bookingDraft']>,
+  contactText: string,
+  activeKeyboard: any
+) {
+  userSessions.delete(chatId);
+
+  const carBrand = (draft.carBrand || 'Автомобіль').trim();
+  const carModel = (draft.carModel || '').trim();
+  const carYear = (draft.carYear || '').trim();
+  const carPlate = (draft.carPlate || '').trim();
+  const carMileage = draft.carMileage || 140000;
+  const vinCode = (draft.vinCode || '').trim();
+  const fullCarLabel = [carBrand, carModel].filter(Boolean).join(' ');
+
+  const bookingNumber = `V8-${nextBookingSeq++}`;
+  const newBooking: STOBooking = {
+    id: `sto_${Date.now()}`,
+    bookingNumber,
+    createdAt: Date.now(),
+    clientId: client.id,
+    clientName: client.name || fromName,
+    clientPhone: contactText,
+    clientTelegramId: chatId,
+    carBrand,
+    carModel,
+    carYear,
+    carPlate: carPlate || 'Повідомить клієнт',
+    carMileage,
+    vinCode: vinCode || 'Не вказано',
+    selectedServices: draft.selectedServices?.length ? draft.selectedServices : ['Комплексна діагностика'],
+    preferredDate: draft.preferredDate || 'Сьогодні/Завтра',
+    preferredTimeSlot: 'Узгоджується з майстром',
+    status: 'new',
+    assignedBox: 'Очікує підтвердження',
+  };
+
+  stoBookings.unshift(newBooking);
+
+  // Update client stats & garage without duplicating existing car
+  client.visitsCount += 1;
+  if (!client.phone || contactText.includes('+38') || /\d{9,}/.test(contactText)) {
+    const phoneMatch = contactText.match(/(\+?\d[\d\s\-()]{8,16})/);
+    client.phone = phoneMatch ? phoneMatch[1].trim() : contactText;
+  }
+
+  const todayStr = new Date().toISOString().split('T')[0];
+  if (
+    typeof draft.existingCarIndex === 'number' &&
+    draft.existingCarIndex >= 0 &&
+    client.cars[draft.existingCarIndex]
+  ) {
+    const existingCar = client.cars[draft.existingCarIndex];
+    existingCar.currentMileageKm = carMileage;
+    existingCar.lastServiceMileageKm = carMileage;
+    existingCar.lastServiceDate = todayStr;
+    if (vinCode && !existingCar.vin) existingCar.vin = vinCode;
+  } else {
+    // Check if the same car already exists by VIN or Brand+Model before pushing
+    const dupCar = client.cars.find((c) => {
+      if (vinCode && c.vin && c.vin.trim().toUpperCase() === vinCode.toUpperCase()) return true;
+      return (
+        c.brand.trim().toLowerCase() === carBrand.toLowerCase() &&
+        (c.model || '').trim().toLowerCase() === carModel.toLowerCase()
+      );
+    });
+    if (dupCar) {
+      dupCar.currentMileageKm = carMileage;
+      dupCar.lastServiceMileageKm = carMileage;
+      dupCar.lastServiceDate = todayStr;
+      if (vinCode) dupCar.vin = vinCode;
+    } else {
+      client.cars.push({
+        brand: carBrand,
+        model: carModel,
+        year: carYear,
+        plate: carPlate || '—',
+        vin: vinCode,
+        currentMileageKm: carMileage,
+        lastServiceMileageKm: carMileage,
+        lastServiceDate: todayStr,
+      });
+    }
+  }
+
+  addEventLog({
+    type: 'sto_order',
+    text: `Новий запис у Telegram [${bookingNumber}]: ${fullCarLabel} (${client.name || fromName})`,
+    data: newBooking,
+  });
+
+  // Notify Client
+  await sendTelegramMsg(
+    chatId,
+    `🎉 <b>Вашу заявку успішно прийнято! [${bookingNumber}]</b>\n\n` +
+    `🚗 <b>Авто:</b> ${fullCarLabel}${carPlate && carPlate !== '—' ? ` (${carPlate})` : ''}\n` +
+    `🛣 <b>Пробіг:</b> ${carMileage.toLocaleString()} км\n` +
+    `🛠 <b>Послуги:</b> ${newBooking.selectedServices.join(', ')}\n` +
+    `📞 <b>Контакт:</b> ${contactText}\n` +
+    `📍 <b>Адреса:</b> м. Київ, вул. Волинська, 65\n\n` +
+    `Шеф-майстер V8 service зараз перевіряє вільний підйомник та надішле підтвердження прямо сюди в чат!\n` +
+    `<i>Авто збережено у вашому гаражі — при наступному записі ви зможете обрати його в 1 клік або додати інше.</i>`,
+    activeKeyboard
+  );
+
+  // Notify All Masters immediately
+  await notifyAllMasters(
+    `🚨 <b>НОВИЙ ЗАПИС З TELEGRAM! [${bookingNumber}]</b>\n\n` + formatBookingCard(newBooking),
+    getBookingActionKeyboard(newBooking)
+  );
+}
+
 // Main Telegram Update Handler
 async function handleTelegramUpdate(update: any) {
   try {
@@ -1548,6 +1866,21 @@ async function handleTelegramUpdate(update: any) {
       if (msg.photo && msg.photo.length > 0) {
         const randomVinSuffix = Math.floor(100000 + Math.random() * 900000).toString();
         const recognizedVin = `WBAFE81090L${randomVinSuffix}`;
+
+        if (session.step === 'book_mileage') {
+          session.bookingDraft = session.bookingDraft || {};
+          session.bookingDraft.vinCode = recognizedVin;
+          session.bookingDraft.carMileage = session.bookingDraft.carMileage || 140000;
+          session.step = 'book_services';
+          userSessions.set(chatId, session);
+
+          await sendTelegramMsg(
+            chatId,
+            `📸 <b>Фото техпаспорта прийнято!</b>\n🔍 Розпізнаний VIN-код: <code>${recognizedVin}</code>`
+          );
+          await sendBookingServicesPrompt(chatId, session.bookingDraft.carBrand || 'Ваше авто');
+          return;
+        }
 
         if (client.cars.length > 0) {
           client.cars[0].vin = recognizedVin;
@@ -1861,6 +2194,92 @@ async function handleTelegramUpdate(update: any) {
         return;
       }
 
+      // Master: Adding another Master Telegram Chat ID (interactive input)
+      if (session.step === 'master_add_id_input' && text !== 'Головне меню') {
+        if (!isMaster) {
+          userSessions.delete(chatId);
+          return;
+        }
+        const cleanedId = text.replace(/[^\d-]/g, '').trim();
+        if (!cleanedId || cleanedId.length < 5) {
+          await sendTelegramMsg(
+            chatId,
+            `⚠️ Некоректний формат ID. Введіть числовий Telegram Chat ID (наприклад: <code>123456789</code>) або натисніть «Головне меню»:`
+          );
+          return;
+        }
+
+        userSessions.delete(chatId);
+        const existing = getMasterChatIds();
+        if (!existing.includes(cleanedId)) {
+          stoSettings.masterChatIds = [...existing, cleanedId];
+          await sendTelegramMsg(
+            chatId,
+            `✅ <b>Додано нового майстра!</b>\nTelegram ID <code>${cleanedId}</code> тепер має повний доступ до «👑 Пульта майстра» та отримуватиме всі нові заявки.\n\n<i>Якщо новий майстер вже натискав /start у боті, пульт майстра йому вже активовано.</i>`,
+            masterReplyKeyboard
+          );
+          // Send welcome master panel to the newly added master
+          await sendTelegramMsg(
+            cleanedId,
+            `👑 <b>Вам надано права Майстра СТО «V8 service»!</b>\n\nВідтепер сюди приходитимуть усі нові заявки клієнтів, а внизу доступна панель керування боксами та базою клієнтів.`,
+            masterReplyKeyboard
+          );
+        } else {
+          await sendTelegramMsg(
+            chatId,
+            `ℹ️ Telegram ID <code>${cleanedId}</code> вже є у списку майстрів СТО V8 service.`,
+            masterReplyKeyboard
+          );
+        }
+        await sendMasterAccountsMenu(chatId);
+        return;
+      }
+
+      // Master Command: /addmaster <ID>
+      if (text.startsWith('/addmaster')) {
+        if (!isMaster) {
+          await sendTelegramMsg(chatId, `⛔ Ця команда доступна лише адміністрації СТО V8 service.`);
+          return;
+        }
+        const rawId = text.replace('/addmaster', '').trim().replace(/[^\d-]/g, '');
+        if (!rawId || rawId.length < 5) {
+          userSessions.set(chatId, { step: 'master_add_id_input' });
+          await sendTelegramMsg(
+            chatId,
+            `👤 <b>Додавання другого пульта майстра</b>\n\nВведіть числовий Telegram Chat ID нового майстра (наприклад: <code>987654321</code>).\n<i>Дізнатися свій ID можна через бота @userinfobot.</i>`
+          );
+          return;
+        }
+        const existing = getMasterChatIds();
+        if (!existing.includes(rawId)) {
+          stoSettings.masterChatIds = [...existing, rawId];
+          await sendTelegramMsg(
+            chatId,
+            `✅ <b>Telegram ID <code>${rawId}</code> додано до пульту майстра СТО «V8 service»!</b>`,
+            masterReplyKeyboard
+          );
+          await sendTelegramMsg(
+            rawId,
+            `👑 <b>Вам надано права Майстра СТО «V8 service»!</b>\n\nВідтепер сюди приходитимуть усі нові заявки клієнтів, а внизу доступна панель керування боксами та базою клієнтів.`,
+            masterReplyKeyboard
+          );
+        } else {
+          await sendTelegramMsg(chatId, `ℹ️ ID <code>${rawId}</code> вже підключений як майстер.`);
+        }
+        await sendMasterAccountsMenu(chatId);
+        return;
+      }
+
+      // Master Command: 👤 Майстри СТО (Додати ID)
+      if (text === '👤 Майстри СТО (Додати ID)' || text === '/masters') {
+        if (!isMaster) {
+          await sendTelegramMsg(chatId, `⛔ Ця команда доступна лише адміністрації СТО V8 service.`);
+          return;
+        }
+        await sendMasterAccountsMenu(chatId);
+        return;
+      }
+
       // Command: 🔍 AI-диагностика
       if (text === '🔍 AI-діагностика' || text === '/diagnose') {
         userSessions.set(chatId, { step: 'waiting_ai' });
@@ -1872,10 +2291,8 @@ async function handleTelegramUpdate(update: any) {
           `<i>«Свист ременя при холодному запуску та плавають оберти»</i>).\n\n` +
           `Наш AI-майстер проаналізує проблему та підкаже ступінь безпеки та орієнтовну причину:`,
           {
-            reply_markup: {
-              keyboard: [[{ text: 'Головне меню' }]],
-              resize_keyboard: true,
-            },
+            keyboard: [[{ text: 'Головне меню' }]],
+            resize_keyboard: true,
           }
         );
         return;
@@ -1958,6 +2375,9 @@ async function handleTelegramUpdate(update: any) {
               { text: '⏰ Нагадування про ТО', callback_data: 'master_maintenance' },
               { text: '📊 Детальна статистика', callback_data: 'master_stats' },
             ],
+            [
+              { text: `👤 Майстри СТО (${getMasterChatIds().length} ID · Додати)`, callback_data: 'master_accounts' },
+            ],
           ],
         });
 
@@ -1992,30 +2412,7 @@ async function handleTelegramUpdate(update: any) {
           await sendTelegramMsg(chatId, `⛔ Ця команда доступна лише адміністрації СТО V8 service.`);
           return;
         }
-
-        const activeCount = stoBookings.filter(
-          (b) => b.status === 'new' || b.status === 'confirmed' || b.status === 'in_progress'
-        ).length;
-        const readyCount = stoBookings.filter((b) => b.status === 'ready').length;
-        const completedCount = stoBookings.filter((b) => b.status === 'completed').length;
-
-        const statsText =
-          `📊 <b>Статистика автосервісу «V8 service»</b>\n\n` +
-          `👥 Клієнтів у базі: <b>${clientsDb.length}</b>\n` +
-          `📋 Всього заявок: <b>${stoBookings.length}</b>\n` +
-          `🟡 Нових на перевірці: <b>${stoBookings.filter((b) => b.status === 'new').length}</b>\n` +
-          `🔵 Підтверджено (очікують заїзду): <b>${stoBookings.filter((b) => b.status === 'confirmed').length}</b>\n` +
-          `🔧 В роботі у боксах: <b>${stoBookings.filter((b) => b.status === 'in_progress').length}</b>\n` +
-          `🎉 Готово до видачі: <b>${readyCount}</b>\n` +
-          `🌟 Успішно виконано: <b>${completedCount}</b>\n\n` +
-          `📍 Адреса: м. Київ, вул. Волинська, 65\n📞 Тел: +380934712010`;
-
-        await sendTelegramMsg(chatId, statsText, {
-          inline_keyboard: [
-            [{ text: '📋 Список заявок', callback_data: 'master_list_all' }],
-            [{ text: '👥 База клієнтів', callback_data: 'master_clients' }],
-          ],
-        });
+        await sendMasterStatsMessage(chatId);
         return;
       }
 
@@ -2040,37 +2437,41 @@ async function handleTelegramUpdate(update: any) {
         return;
       }
 
-      // Step-by-Step Booking via Telegram
+      // Step-by-Step Booking via Telegram (returning clients get saved-car choice)
       if (text === '📅 Записатися на СТО' || text === '/book') {
-        userSessions.set(chatId, {
-          step: 'book_car',
-          bookingDraft: {},
-        });
-
-        await sendTelegramMsg(
-          chatId,
-          `📅 <b>Онлайн-запис на СТО «V8 service» (вул. Волинська, 65)</b>\n\n` +
-          `<b>Крок 1/4:</b> Введіть <b>марку, модель та рік випуску</b> вашого авто (наприклад: <code>BMW X5 2015</code> або <code>Audi A6 2017</code>):`,
-          {
-            reply_markup: {
-              keyboard: [[{ text: 'Головне меню' }]],
-              resize_keyboard: true,
-            },
-          }
-        );
+        await startTelegramBookingFlow(chatId, client);
         return;
       }
 
-      // Booking Step 1 -> Step 2 (Mileage / VIN)
+      // Booking Step (existing car): update mileage -> Services
+      if (session.step === 'book_existing_mileage' && text !== 'Головне меню') {
+        session.bookingDraft = session.bookingDraft || {};
+        const firstNumMatch = text.match(/\d[\d\s]{0,8}/);
+        const parsedNum = firstNumMatch ? parseInt(firstNumMatch[0].replace(/\s+/g, ''), 10) : NaN;
+        if (!isNaN(parsedNum) && parsedNum > 0) {
+          session.bookingDraft.carMileage = parsedNum;
+        }
+        session.step = 'book_services';
+        userSessions.set(chatId, session);
+
+        const carLabel = [session.bookingDraft.carBrand, session.bookingDraft.carModel].filter(Boolean).join(' ') || 'Ваше авто';
+        await sendBookingServicesPrompt(chatId, carLabel);
+        return;
+      }
+
+      // Booking Step 1 -> Step 2 (Mileage / VIN) for a new car
       if (session.step === 'book_car' && text !== 'Головне меню') {
         session.bookingDraft = session.bookingDraft || {};
-        session.bookingDraft.carBrand = text;
+        const tokens = text.trim().split(/\s+/);
+        session.bookingDraft.carBrand = tokens[0] || text.trim();
+        session.bookingDraft.carModel = tokens.slice(1).join(' ');
+        session.bookingDraft.existingCarIndex = undefined;
         session.step = 'book_mileage';
         userSessions.set(chatId, session);
 
         await sendTelegramMsg(
           chatId,
-          `✅ Авто: <b>${text}</b>\n\n` +
+          `✅ Нове авто: <b>${text.replace(/[<>&]/g, '')}</b>\n\n` +
           `<b>Крок 2/4:</b> Вкажіть <b>поточний пробіг</b> (км) та держномер або VIN-код (можна надіслати фото техпаспорта у відповідь):\n` +
           `<i>Наприклад: 145000 км, AA1234BC</i>`
         );
@@ -2080,21 +2481,24 @@ async function handleTelegramUpdate(update: any) {
       // Booking Step 2 -> Step 3 (Services)
       if (session.step === 'book_mileage' && text !== 'Головне меню') {
         session.bookingDraft = session.bookingDraft || {};
-        const parsedNum = parseInt(text.replace(/\D/g, ''), 10);
-        session.bookingDraft.carMileage = !isNaN(parsedNum) && parsedNum > 1000 ? parsedNum : 140000;
-        session.bookingDraft.vinCode = text.length > 10 ? text.toUpperCase() : 'WBAFE81090L' + Math.floor(100000 + Math.random() * 900000);
+        const vinMatch = text.toUpperCase().match(/[A-HJ-NPR-Z0-9]{17}/);
+        const plateMatch = text.toUpperCase().match(/[A-ZА-ЯІЇЄ]{2}\s?\d{4}\s?[A-ZА-ЯІЇЄ]{2}/);
+        if (vinMatch) session.bookingDraft.vinCode = vinMatch[0];
+        if (plateMatch) session.bookingDraft.carPlate = plateMatch[0];
+
+        // Extract mileage cleanly (ignoring digits inside plate or VIN)
+        let mileageSource = text;
+        if (vinMatch) mileageSource = mileageSource.replace(new RegExp(vinMatch[0], 'i'), '');
+        if (plateMatch) mileageSource = mileageSource.replace(new RegExp(plateMatch[0], 'i'), '');
+        const firstNumMatch = mileageSource.match(/\d[\d\s]{0,8}/);
+        const parsedNum = firstNumMatch ? parseInt(firstNumMatch[0].replace(/\s+/g, ''), 10) : NaN;
+        session.bookingDraft.carMileage = !isNaN(parsedNum) && parsedNum > 0 ? parsedNum : 140000;
+
         session.step = 'book_services';
         userSessions.set(chatId, session);
 
-        await sendTelegramMsg(
-          chatId,
-          `<b>Крок 3/4:</b> Які послуги вам потрібні?\n\n` +
-          `Напишіть текстом, наприклад:\n` +
-          `• <i>Заміна мастила та фільтрів (ТО)</i>\n` +
-          `• <i>Діагностика ходової частини</i>\n` +
-          `• <i>Заміна колодок / гальм</i>\n` +
-          `• <i>Комп'ютерна діагностика</i>`
-        );
+        const carLabel = [session.bookingDraft.carBrand, session.bookingDraft.carModel].filter(Boolean).join(' ') || 'Ваше авто';
+        await sendBookingServicesPrompt(chatId, carLabel);
         return;
       }
 
@@ -2105,80 +2509,14 @@ async function handleTelegramUpdate(update: any) {
         session.step = 'book_contact';
         userSessions.set(chatId, session);
 
-        await sendTelegramMsg(
-          chatId,
-          `<b>Крок 4/4:</b> Вкажіть ваш <b>номер телефону</b> та бажаний час візиту:\n` +
-          `<i>Наприклад: +380934712010, завтра об 11:00</i>`
-        );
+        await sendBookingContactPrompt(chatId, client);
         return;
       }
 
       // Booking Step 4 -> Finalize
       if (session.step === 'book_contact' && text !== 'Головне меню') {
         const draft = session.bookingDraft || {};
-        userSessions.delete(chatId);
-
-        const bookingNumber = `V8-${nextBookingSeq++}`;
-        const newBooking: STOBooking = {
-          id: `sto_${Date.now()}`,
-          bookingNumber,
-          createdAt: Date.now(),
-          clientId: client.id,
-          clientName: fromName,
-          clientPhone: text,
-          clientTelegramId: chatId,
-          carBrand: draft.carBrand || 'Автомобіль',
-          carModel: '',
-          carYear: '',
-          carPlate: 'Повідомить клієнт',
-          carMileage: draft.carMileage || 140000,
-          vinCode: draft.vinCode || 'Не вказано',
-          selectedServices: draft.selectedServices || ['Комплексна діагностика'],
-          preferredDate: 'Сьогодні/Завтра',
-          preferredTimeSlot: 'Узгоджується з майстром',
-          status: 'new',
-          assignedBox: 'Очікує підтвердження',
-        };
-
-        stoBookings.unshift(newBooking);
-
-        // Update client cars in database
-        client.visitsCount += 1;
-        client.phone = text;
-        client.cars.push({
-          brand: draft.carBrand || 'Автомобіль',
-          model: '',
-          year: '',
-          plate: '—',
-          vin: draft.vinCode || '',
-          currentMileageKm: draft.carMileage || 140000,
-          lastServiceMileageKm: draft.carMileage || 140000,
-          lastServiceDate: new Date().toISOString().split('T')[0],
-        });
-
-        addEventLog({
-          type: 'sto_order',
-          text: `Новий запис у Telegram [${bookingNumber}]: ${draft.carBrand} (${fromName})`,
-          data: newBooking,
-        });
-
-        // Notify Client
-        await sendTelegramMsg(
-          chatId,
-          `🎉 <b>Вашу заявку успішно прийнято! [${bookingNumber}]</b>\n\n` +
-          `🚗 <b>Авто:</b> ${draft.carBrand}\n` +
-          `🛠 <b>Послуги:</b> ${newBooking.selectedServices.join(', ')}\n` +
-          `📞 <b>Контакт:</b> ${text}\n` +
-          `📍 <b>Адреса:</b> м. Київ, вул. Волинська, 65\n\n` +
-          `Шеф-майстер V8 service зараз перевіряє вільний підйомник та надішле підтвердження прямо сюди в чат!`,
-          activeKeyboard
-        );
-
-        // Notify All Masters immediately
-        await notifyAllMasters(
-          `🚨 <b>НОВИЙ ЗАПИС З TELEGRAM! [${bookingNumber}]</b>\n\n` + formatBookingCard(newBooking),
-          getBookingActionKeyboard(newBooking)
-        );
+        await finalizeTelegramBooking(chatId, fromName, client, draft, text, activeKeyboard);
         return;
       }
 
@@ -2195,7 +2533,36 @@ async function handleTelegramUpdate(update: any) {
       const cb = update.callback_query;
       const data = cb.data || '';
       const chatId = cb.message?.chat?.id;
+      const chatIdStr = String(chatId || '');
       const messageId = cb.message?.message_id;
+      const cbFromName = [cb.from?.first_name, cb.from?.last_name].filter(Boolean).join(' ') || 'Клієнт';
+      const isMaster = isMasterUser(chatIdStr);
+
+      let cbClient = clientsDb.find((c) => c.telegramId === chatIdStr);
+      if (!cbClient && chatIdStr) {
+        cbClient = {
+          id: `client_${Date.now()}`,
+          name: cbFromName,
+          phone: '',
+          telegramId: chatIdStr,
+          registeredAt: Date.now(),
+          visitsCount: 0,
+          totalSpent: '0 ₴',
+          cars: [],
+        };
+        clientsDb.unshift(cbClient);
+      }
+
+      const cbClientKeyboard: any = {
+        keyboard: [
+          [{ text: '📅 Записатися на СТО' }, { text: '🚗 Моє авто та історія' }],
+          [{ text: '⏰ Нагадування про ТО' }, { text: '🗺 Маршрут (Волинська, 65)' }],
+          [{ text: '🔍 AI-діагностика' }, { text: '📞 Контакти СТО' }],
+        ],
+        resize_keyboard: true,
+        persistent: true,
+      };
+      const cbActiveKeyboard = isMaster ? masterReplyKeyboard : cbClientKeyboard;
 
       addEventLog({
         type: 'callback_query',
@@ -2212,12 +2579,107 @@ async function handleTelegramUpdate(update: any) {
         }).catch(() => {});
       }
 
-      if (data === 'start_booking') {
-        userSessions.set(chatId.toString(), { step: 'book_car', bookingDraft: {} });
+      if (data === 'start_booking' && cbClient) {
+        await startTelegramBookingFlow(chatIdStr, cbClient);
+        return;
+      }
+
+      // Returning client picked a previously saved car
+      if (data.startsWith('book_select_car:') && cbClient) {
+        const carIdx = parseInt(data.replace('book_select_car:', ''), 10);
+        const chosenCar = !isNaN(carIdx) ? cbClient.cars[carIdx] : undefined;
+        if (!chosenCar) {
+          await startTelegramBookingFlow(chatIdStr, cbClient);
+          return;
+        }
+
+        const carLabel = [chosenCar.brand, chosenCar.model].filter(Boolean).join(' ');
+        const currentKm = chosenCar.currentMileageKm || 140000;
+
+        userSessions.set(chatIdStr, {
+          step: 'book_existing_mileage',
+          bookingDraft: {
+            carBrand: chosenCar.brand,
+            carModel: chosenCar.model || '',
+            carYear: chosenCar.year || '',
+            carPlate: chosenCar.plate || '',
+            carMileage: currentKm,
+            vinCode: chosenCar.vin || '',
+            existingCarIndex: carIdx,
+          },
+        });
+
         await sendTelegramMsg(
-          chatId,
-          `📅 <b>Запис на СТО «V8 service»</b>\nВведіть марку, модель та рік вашого авто (наприклад: <code>BMW X5 2015</code>):`
+          chatIdStr,
+          `✅ Обрано збережене авто: <b>${carLabel}</b>` +
+          (chosenCar.plate && chosenCar.plate !== '—' ? ` (<code>${chosenCar.plate}</code>)` : '') +
+          `\n\n🛣 Останній збережений пробіг: <b>${currentKm.toLocaleString()} км</b>.\n` +
+          `Введіть <b>актуальний пробіг</b> (у км) або натисніть кнопку нижче, щоб залишити без змін:`,
+          {
+            inline_keyboard: [
+              [
+                {
+                  text: `✅ Залишити ${currentKm.toLocaleString()} км`,
+                  callback_data: 'book_keep_mileage',
+                },
+              ],
+            ],
+          }
         );
+        return;
+      }
+
+      if (data === 'book_keep_mileage') {
+        const session = userSessions.get(chatIdStr) || {};
+        session.bookingDraft = session.bookingDraft || {};
+        session.step = 'book_services';
+        userSessions.set(chatIdStr, session);
+        const carLabel = [session.bookingDraft.carBrand, session.bookingDraft.carModel].filter(Boolean).join(' ') || 'Ваше авто';
+        await sendBookingServicesPrompt(chatIdStr, carLabel);
+        return;
+      }
+
+      // Returning client chose to add another car
+      if (data === 'book_new_car') {
+        userSessions.set(chatIdStr, {
+          step: 'book_car',
+          bookingDraft: {},
+        });
+        await sendTelegramMsg(
+          chatIdStr,
+          `➕ <b>Додаємо інше авто до вашого гаража</b>\n\n` +
+          `<b>Крок 1/4:</b> Введіть <b>марку, модель та рік випуску</b> нового авто (наприклад: <code>Audi Q7 2019</code>):`,
+          {
+            keyboard: [[{ text: 'Головне меню' }]],
+            resize_keyboard: true,
+          }
+        );
+        return;
+      }
+
+      if ((data.startsWith('book_svc:') || data.startsWith('book_pick_service:')) && cbClient) {
+        const rawKey = data.startsWith('book_svc:')
+          ? data.replace('book_svc:', '').trim()
+          : data.replace('book_pick_service:', '').trim();
+        const serviceName = BOOKING_SERVICE_LABELS[rawKey] || rawKey;
+        const session = userSessions.get(chatIdStr) || {};
+        session.bookingDraft = session.bookingDraft || {};
+        session.bookingDraft.selectedServices = [serviceName];
+        session.step = 'book_contact';
+        userSessions.set(chatIdStr, session);
+        await sendBookingContactPrompt(chatIdStr, cbClient);
+        return;
+      }
+
+      if (data === 'book_confirm_saved_contact' && cbClient) {
+        const session = userSessions.get(chatIdStr) || {};
+        const draft = session.bookingDraft || {};
+        if (!draft.carBrand) {
+          await startTelegramBookingFlow(chatIdStr, cbClient);
+          return;
+        }
+        const contactText = `${cbClient.phone || '+380934712010'} (найближчий час)`;
+        await finalizeTelegramBooking(chatIdStr, cbFromName, cbClient, draft, contactText, cbActiveKeyboard);
         return;
       }
 
@@ -2226,6 +2688,60 @@ async function handleTelegramUpdate(update: any) {
           chatId,
           `📸 Просто надішліть фото техпаспорта або наклейки з VIN-кодом у цей чат — система автоматично його розпізнає!`
         );
+        return;
+      }
+
+      if (data === 'master_accounts') {
+        if (!isMaster) {
+          await sendTelegramMsg(chatId, `⛔ Ця функція доступна лише майстрам СТО V8 service.`);
+          return;
+        }
+        await sendMasterAccountsMenu(chatId);
+        return;
+      }
+
+      if (data === 'master_add_id') {
+        if (!isMaster) {
+          await sendTelegramMsg(chatId, `⛔ Ця функція доступна лише майстрам СТО V8 service.`);
+          return;
+        }
+        userSessions.set(chatIdStr, { step: 'master_add_id_input' });
+        await sendTelegramMsg(
+          chatId,
+          `➕ <b>Додавання нового пульта майстра</b>\n\n` +
+          `Надішліть числовий <b>Telegram Chat ID</b> другого акаунта (наприклад: <code>987654321</code>).\n` +
+          `<i>Підказка: відкрийте @userinfobot з другого телефону — він миттєво покаже цифри ID.</i>`,
+          {
+            keyboard: [[{ text: 'Головне меню' }]],
+            resize_keyboard: true,
+          }
+        );
+        return;
+      }
+
+      if (data.startsWith('master_remove_id:')) {
+        if (!isMaster) {
+          await sendTelegramMsg(chatId, `⛔ Ця функція доступна лише майстрам СТО V8 service.`);
+          return;
+        }
+        const targetId = data.replace('master_remove_id:', '').trim();
+        const primaryId = (stoSettings.masterChatId || '6719507893').trim();
+        if (targetId === primaryId) {
+          await sendTelegramMsg(chatId, `⚠️ Основний ID шеф-майстра (<code>${primaryId}</code>) не можна видалити.`);
+        } else {
+          stoSettings.masterChatIds = getMasterChatIds().filter((id) => id !== targetId);
+          await sendTelegramMsg(chatId, `🗑 Telegram ID <code>${targetId}</code> видалено зі списку майстрів.`);
+        }
+        await sendMasterAccountsMenu(chatId);
+        return;
+      }
+
+      if (data === 'master_stats') {
+        if (!isMaster) {
+          await sendTelegramMsg(chatId, `⛔ Ця функція доступна лише майстрам СТО V8 service.`);
+          return;
+        }
+        await sendMasterStatsMessage(chatId);
         return;
       }
 

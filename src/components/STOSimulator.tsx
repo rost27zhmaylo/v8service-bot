@@ -358,7 +358,10 @@ export const STOSimulator: React.FC<STOSimulatorProps> = ({ onBookingCreated }) 
           const b: STOBooking = data.booking;
           if (onBookingCreated) onBookingCreated(b);
 
-          // Update client history
+          // Sync client profile (including newly added car) & history
+          if (data.client) {
+            setClientProfile(data.client);
+          }
           setClientHistory((prev) => [b, ...prev]);
 
           addClientBotMessage(
@@ -426,6 +429,22 @@ export const STOSimulator: React.FC<STOSimulatorProps> = ({ onBookingCreated }) 
     }
 
     if (action === 'start_booking') {
+      if (clientProfile && clientProfile.cars && clientProfile.cars.length > 0) {
+        const savedCarButtons: { text: string; action: string; payload?: any }[][] = clientProfile.cars.map((car) => {
+          const label = [car.brand, car.model].filter(Boolean).join(' ');
+          const plate = car.plate && car.plate !== '—' ? ` (${car.plate})` : '';
+          return [{ text: `🚗 Залишити: ${label}${plate}`, action: 'pick_saved_car', payload: car }];
+        });
+        savedCarButtons.push([{ text: '➕ Додати інше авто', action: 'start_booking_new_car' }]);
+
+        addClientBotMessage(
+          `📅 <b>Запис на СТО «V8 service»</b>\n\n` +
+          `У вашому гаражі вже збережено авто (${clientProfile.cars.length}). Залишити попереднє авто для цього запису чи додати інше?`,
+          savedCarButtons
+        );
+        return;
+      }
+
       setBookingStep('car_brand');
       setWizardData({ services: [] });
       addClientBotMessage(
@@ -440,6 +459,54 @@ export const STOSimulator: React.FC<STOSimulatorProps> = ({ onBookingCreated }) 
             { text: 'Volkswagen', action: 'pick_brand', payload: 'Volkswagen' },
             { text: 'Toyota', action: 'pick_brand', payload: 'Toyota' },
             { text: 'Porsche', action: 'pick_brand', payload: 'Porsche' },
+          ],
+        ]
+      );
+      return;
+    }
+
+    if (action === 'start_booking_new_car') {
+      setBookingStep('car_brand');
+      setWizardData({ services: [] });
+      addClientBotMessage(
+        `➕ <b>Додавання нового авто</b>\n\n🚗 <b>Крок 1 із 5: Марка автомобіля</b>\nОберіть марку або введіть повідомленням:`,
+        [
+          [
+            { text: 'BMW', action: 'pick_brand', payload: 'BMW' },
+            { text: 'Mercedes-Benz', action: 'pick_brand', payload: 'Mercedes-Benz' },
+            { text: 'Audi', action: 'pick_brand', payload: 'Audi' },
+          ],
+          [
+            { text: 'Volkswagen', action: 'pick_brand', payload: 'Volkswagen' },
+            { text: 'Toyota', action: 'pick_brand', payload: 'Toyota' },
+            { text: 'Porsche', action: 'pick_brand', payload: 'Porsche' },
+          ],
+        ]
+      );
+      return;
+    }
+
+    if (action === 'pick_saved_car' && payload) {
+      const chosen = payload;
+      setWizardData({
+        carBrand: chosen.brand,
+        carModel: chosen.model || '',
+        vinCode: chosen.vin || '',
+        services: [],
+      });
+      setBookingStep('service_select');
+      addClientBotMessage(
+        `✅ Обрано збережене авто: <b>${chosen.brand} ${chosen.model || ''}</b>` +
+        (chosen.vin ? `\n🔑 VIN: <code>${chosen.vin}</code>` : '') +
+        `\n\nОберіть необхідні роботи на СТО V8 service:`,
+        [
+          [
+            { text: '🛢️ ТО та заміна мастила', action: 'wizard_pick_service', payload: 'Заміна мастила та фільтрів (ТО)' },
+            { text: '⚡ Ремонт двигуна V6 / V8', action: 'wizard_pick_service', payload: 'Діагностика двигуна V6/V8' },
+          ],
+          [
+            { text: '🛑 Гальмівна система', action: 'wizard_pick_service', payload: 'Заміна гальмівних колодок' },
+            { text: '🔧 Діагностика ходової', action: 'wizard_pick_service', payload: 'Діагностика ходової частини' },
           ],
         ]
       );
