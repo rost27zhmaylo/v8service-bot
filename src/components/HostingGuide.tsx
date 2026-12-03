@@ -65,7 +65,10 @@ services:
         max-file: "3"`;
 
   const envFileCode = `BOT_TOKEN="7973274582:AAEdpS7tjNeQEMXoymVBp2I0rp3ggsgG7jM"
+# Головний майстер (Ростислав):
 MASTER_CHAT_ID="6719507893"
+# Або кілька акаунтів майстрів одночасно (через кому):
+# MASTER_CHAT_IDS="6719507893,987654321"
 PORT=3000
 # Опціонально для розумної AI-діагностики від Gemini:
 GEMINI_API_KEY=""`;

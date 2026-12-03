@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { BotConfig } from '../types/bot';
 import {
   Key,
@@ -15,6 +15,7 @@ import {
   HelpCircle,
   Users,
   ShieldCheck,
+  UserPlus,
 } from 'lucide-react';
 
 interface RealBotIntegrationProps {
@@ -27,6 +28,75 @@ export const RealBotIntegration: React.FC<RealBotIntegrationProps> = ({ bot, set
   const [isVerifying, setIsVerifying] = useState(false);
   const [verifyError, setVerifyError] = useState<string | null>(null);
   const [verifySuccess, setVerifySuccess] = useState<string | null>(null);
+
+  // Multi-Master state
+  const [masterIds, setMasterIds] = useState<string[]>(['6719507893']);
+  const [newMasterId, setNewMasterId] = useState('');
+  const [newMasterName, setNewMasterName] = useState('');
+  const [isAddingMaster, setIsAddingMaster] = useState(false);
+  const [masterActionMsg, setMasterActionMsg] = useState<string | null>(null);
+
+  const fetchMasters = async () => {
+    try {
+      const res = await fetch('/api/telegram/masters');
+      const data = await res.json();
+      if (Array.isArray(data.masters)) {
+        setMasterIds(data.masters);
+      }
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
+  useEffect(() => {
+    fetchMasters();
+  }, []);
+
+  const handleAddMaster = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newMasterId.trim()) return;
+    setIsAddingMaster(true);
+    setMasterActionMsg(null);
+    try {
+      const res = await fetch('/api/telegram/masters/add', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chatId: newMasterId.trim(), name: newMasterName.trim() }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        setMasterIds(data.masters);
+        setNewMasterId('');
+        setNewMasterName('');
+        setMasterActionMsg('✅ Другий акаунт майстра успішно підключено та надіслано вітальне сповіщення в Telegram!');
+        setTimeout(() => setMasterActionMsg(null), 5000);
+      } else {
+        setMasterActionMsg(`❌ ${data.error || 'Помилка додавання'}`);
+      }
+    } catch (err: any) {
+      setMasterActionMsg(`❌ ${err.message}`);
+    } finally {
+      setIsAddingMaster(false);
+    }
+  };
+
+  const handleRemoveMaster = async (id: string) => {
+    try {
+      const res = await fetch('/api/telegram/masters/remove', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chatId: id }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        setMasterIds(data.masters);
+        setMasterActionMsg('Акаунт видалено зі списку майстрів.');
+        setTimeout(() => setMasterActionMsg(null), 4000);
+      }
+    } catch (err: any) {
+      console.error(err);
+    }
+  };
 
   // Broadcast / Direct message test
   const [targetChatId, setTargetChatId] = useState('6719507893');
@@ -43,7 +113,7 @@ export const RealBotIntegration: React.FC<RealBotIntegrationProps> = ({ bot, set
       const res = await fetch('/api/telegram/test-master-ping', { method: 'POST' });
       const data = await res.json();
       if (data.ok) {
-        setPingResult('✅ Тестове сповіщення успішно надіслано на ваш Telegram (ID: 6719507893)! Перевірте чат бота.');
+        setPingResult(`✅ Тестове сповіщення успішно надіслано на всі активні акаунти майстрів (${data.count || masterIds.length})! Перевірте чат бота.`);
       } else {
         setPingResult(`❌ Помилка: ${data.error || 'Не вдалося надіслати'}`);
       }
@@ -183,6 +253,117 @@ export const RealBotIntegration: React.FC<RealBotIntegrationProps> = ({ bot, set
             {pingResult}
           </div>
         )}
+      </div>
+
+      {/* Multi-Master Accounts Management Section */}
+      <div className="p-5 rounded-2xl bg-slate-900 border border-indigo-500/30 space-y-4 shadow-xl">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-3">
+          <div>
+            <h3 className="text-sm font-bold text-white flex items-center gap-2">
+              <Users className="w-4 h-4 text-indigo-400" />
+              <span>Майстер-акаунти Telegram (Підтримка двох і більше майстрів)</span>
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
+                {masterIds.length} активні
+              </span>
+            </h3>
+            <p className="text-xs text-slate-400 mt-1">
+              Бот надсилає нові заявки клієнтів <b>одночасно на всі підключені акаунти</b>. Кожен майстер має доступ до пульту, бази клієнтів і кнопок дій.
+            </p>
+          </div>
+        </div>
+
+        {masterActionMsg && (
+          <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-emerald-400 flex items-center gap-2">
+            <Check className="w-4 h-4 shrink-0" />
+            <span>{masterActionMsg}</span>
+          </div>
+        )}
+
+        {/* List of Connected Master Accounts */}
+        <div className="space-y-2">
+          <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
+            Підключені акаунти майстрів:
+          </span>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            {masterIds.map((id, index) => {
+              const isPrimary = id === '6719507893';
+              return (
+                <div
+                  key={id}
+                  className="p-3 rounded-xl bg-slate-950 border border-slate-800/80 flex items-center justify-between text-xs"
+                >
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-7 h-7 rounded-lg bg-indigo-500/10 text-indigo-400 flex items-center justify-center font-bold text-xs">
+                      #{index + 1}
+                    </div>
+                    <div>
+                      <div className="font-semibold text-white flex items-center gap-1.5">
+                        <span>{isPrimary ? 'Ростислав (Шеф-майстер)' : `Майстер #${index + 1}`}</span>
+                        {isPrimary && (
+                          <span className="text-[10px] px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 font-mono">
+                            Головний
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[11px] font-mono text-slate-400">
+                        Chat ID: <span className="text-sky-300 font-bold">{id}</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {!isPrimary && (
+                    <button
+                      onClick={() => handleRemoveMaster(id)}
+                      className="p-1.5 text-slate-500 hover:text-rose-400 hover:bg-slate-900 rounded-lg transition-colors"
+                      title="Відключити цей акаунт"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Form to Add Second Master Account */}
+        <form onSubmit={handleAddMaster} className="pt-2 border-t border-slate-800/80 space-y-2.5 text-xs">
+          <span className="text-[11px] font-semibold text-slate-300">
+            ➕ Додати другий акаунт майстра (Chat ID з бота @userinfobot на другому телефоні):
+          </span>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <div>
+              <input
+                type="text"
+                required
+                value={newMasterId}
+                onChange={(e) => setNewMasterId(e.target.value)}
+                placeholder="Chat ID (напр. 987654321)"
+                className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-white font-mono text-xs focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+            <div>
+              <input
+                type="text"
+                value={newMasterName}
+                onChange={(e) => setNewMasterName(e.target.value)}
+                placeholder="Ім'я (напр. Другий майстер / Приймальник)"
+                className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-white text-xs focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+            <div>
+              <button
+                type="submit"
+                disabled={isAddingMaster || !newMasterId.trim()}
+                className="w-full px-4 py-2 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-bold text-xs rounded-xl transition-colors shadow-lg shadow-indigo-600/20 flex items-center justify-center gap-1.5"
+              >
+                <UserPlus className="w-3.5 h-3.5" />
+                <span>{isAddingMaster ? 'Підключення...' : '+ Підключити акаунт'}</span>
+              </button>
+            </div>
+          </div>
+        </form>
       </div>
 
       {/* Guide where to get Token and Chat ID */}
@@ -375,6 +556,61 @@ export const RealBotIntegration: React.FC<RealBotIntegrationProps> = ({ bot, set
             {sendResult}
           </div>
         )}
+      </div>
+
+      {/* Telegram Styling & Mini Apps Explanation Section */}
+      <div className="p-6 rounded-2xl bg-gradient-to-br from-slate-900 via-sky-950/20 to-slate-900 border border-sky-500/30 space-y-4">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <h3 className="text-sm font-bold text-white flex items-center gap-2">
+              <span className="text-lg">🎨</span>
+              <span>Як гарно стилізувати Telegram-бота? (CSS, HTML та Telegram Web App)</span>
+            </h3>
+            <p className="text-xs text-slate-300 mt-1">
+              У Telegram є два рівні стилізації: базовий текстовий та <b>повноцінний сучасний інтерфейс з будь-яким CSS (Telegram Mini App)</b>.
+            </p>
+          </div>
+          <span className="px-2.5 py-1 bg-sky-500/20 text-sky-400 border border-sky-500/30 rounded-full text-[10px] font-bold shrink-0">
+            Mini App Ready
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs pt-1">
+          {/* Level 1: Classic Chat Formatting */}
+          <div className="p-4 rounded-xl bg-slate-950/80 border border-slate-800 space-y-2.5">
+            <div className="font-bold text-amber-400 flex items-center gap-1.5">
+              <span>💬 1. У звичайному чаті Telegram:</span>
+            </div>
+            <p className="text-slate-300 text-[11px] leading-relaxed">
+              У самому тексті повідомлень Telegram не підтримує довільний CSS, але підтримує багате HTML-форматування:
+            </p>
+            <ul className="space-y-1 text-slate-400 text-[11px] list-disc pl-4">
+              <li><code>&lt;b&gt;Жирний текст&lt;/b&gt;</code> та <code>&lt;i&gt;курсив&lt;/i&gt;</code></li>
+              <li><code>&lt;code&gt;Моноширинний шрифт&lt;/code&gt;</code> для VIN-кодів і держномерів</li>
+              <li>Інлайн-кнопки з кольоровими емодзі-значками</li>
+              <li>Красиві картки-рамки зі статусами замовлень</li>
+            </ul>
+          </div>
+
+          {/* Level 2: WebApp with Full CSS & React */}
+          <div className="p-4 rounded-xl bg-slate-950/80 border border-sky-500/30 space-y-2.5">
+            <div className="font-bold text-sky-400 flex items-center gap-1.5">
+              <span>🚀 2. Справжній CSS через Telegram Web App:</span>
+            </div>
+            <p className="text-slate-300 text-[11px] leading-relaxed">
+              Telegram підтримує <b>Mini Apps (Web Apps)</b>! Це дозволяє відкривати веб-інтерфейс (React, Tailwind CSS, градієнти, графіки та анімації) <b>всередині самого Telegram</b> у вигляді модального вікна.
+            </p>
+            <div className="p-2.5 bg-slate-900 rounded-lg border border-slate-800 text-[11px] text-slate-300 space-y-1">
+              <p className="font-semibold text-white">Як підключити кнопку меню в @BotFather:</p>
+              <ol className="list-decimal pl-4 space-y-0.5 text-slate-400">
+                <li>Відкрийте <b>@BotFather</b> та введіть <code>/setmenubutton</code></li>
+                <li>Оберіть вашого бота <b>@V8ServiceReminderBot</b></li>
+                <li>Вставте URL: <code>{typeof window !== 'undefined' ? window.location.origin : 'URL додатку'}</code></li>
+                <li>Введіть назву: <code>🚗 Кабінет V8</code></li>
+              </ol>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   );

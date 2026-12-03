@@ -13,6 +13,12 @@ import {
   Check,
   User,
   Calendar,
+  Layers,
+  CheckSquare,
+  FileText,
+  DollarSign,
+  AlertTriangle,
+  X,
 } from 'lucide-react';
 
 export const STODashboard: React.FC = () => {
@@ -22,6 +28,8 @@ export const STODashboard: React.FC = () => {
   const [filterStatus, setFilterStatus] = useState<string>('all');
   const [selectedBooking, setSelectedBooking] = useState<STOBooking | null>(null);
   const [noteInput, setNoteInput] = useState('');
+  const [costInput, setCostInput] = useState('');
+  const [selectedBox, setSelectedBox] = useState('Бокс #1 (Підйомник V8)');
 
   const fetchBookings = async () => {
     try {
@@ -40,7 +48,7 @@ export const STODashboard: React.FC = () => {
 
   useEffect(() => {
     fetchBookings();
-    const interval = setInterval(fetchBookings, 5000);
+    const interval = setInterval(fetchBookings, 4000);
     return () => clearInterval(interval);
   }, []);
 
@@ -57,8 +65,8 @@ export const STODashboard: React.FC = () => {
         body: JSON.stringify({
           bookingId,
           action,
-          assignedBox,
-          notes: notes || noteInput,
+          assignedBox: assignedBox || selectedBox,
+          notes: notes !== undefined ? notes : noteInput,
         }),
       });
       const data = await res.json();
@@ -74,13 +82,13 @@ export const STODashboard: React.FC = () => {
   };
 
   const statusBadges: Record<BookingStatus, { label: string; class: string }> = {
-    new: { label: 'Новая заявка', class: 'bg-amber-500/10 text-amber-400 border-amber-500/20' },
-    confirmed: { label: 'Подтверждена', class: 'bg-sky-500/10 text-sky-400 border-sky-500/20' },
-    in_progress: { label: 'В работе (Бокс)', class: 'bg-indigo-500/10 text-indigo-400 border-indigo-500/20' },
-    waiting_parts: { label: 'Ждет запчасти', class: 'bg-orange-500/10 text-orange-400 border-orange-500/20' },
-    ready: { label: 'Готов к выдаче', class: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' },
-    completed: { label: 'Выдан и оплачен', class: 'bg-slate-800 text-slate-300 border-slate-700' },
-    cancelled: { label: 'Отменен', class: 'bg-rose-500/10 text-rose-400 border-rose-500/20' },
+    new: { label: 'Нова заявка', class: 'bg-amber-500/10 text-amber-400 border-amber-500/20' },
+    confirmed: { label: 'Підтверджено', class: 'bg-sky-500/10 text-sky-400 border-sky-500/20' },
+    in_progress: { label: 'В роботі (Бокс)', class: 'bg-indigo-500/10 text-indigo-400 border-indigo-500/20' },
+    waiting_parts: { label: 'Очікує запчастини', class: 'bg-orange-500/10 text-orange-400 border-orange-500/20' },
+    ready: { label: 'Готово до видачі', class: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' },
+    completed: { label: 'Видано та оплачено', class: 'bg-slate-800 text-slate-300 border-slate-700' },
+    cancelled: { label: 'Скасовано', class: 'bg-rose-500/10 text-rose-400 border-rose-500/20' },
   };
 
   const filtered = bookings.filter((b) => {
@@ -91,7 +99,9 @@ export const STODashboard: React.FC = () => {
         b.bookingNumber.toLowerCase().includes(s) ||
         b.clientName.toLowerCase().includes(s) ||
         b.carBrand.toLowerCase().includes(s) ||
-        b.carModel.toLowerCase().includes(s) ||
+        (b.carModel || '').toLowerCase().includes(s) ||
+        (b.carPlate || '').toLowerCase().includes(s) ||
+        (b.vinCode || '').toLowerCase().includes(s) ||
         b.clientPhone.toLowerCase().includes(s);
       if (!match) return false;
     }
@@ -99,44 +109,54 @@ export const STODashboard: React.FC = () => {
   });
 
   // KPI metrics
+  const newCount = bookings.filter((b) => b.status === 'new').length;
+  const confirmedCount = bookings.filter((b) => b.status === 'confirmed').length;
   const activeCount = bookings.filter((b) => b.status === 'in_progress').length;
   const readyCount = bookings.filter((b) => b.status === 'ready').length;
-  const newCount = bookings.filter((b) => b.status === 'new').length;
+  const completedCount = bookings.filter((b) => b.status === 'completed').length;
 
   return (
     <div className="max-w-6xl mx-auto space-y-6">
       {/* Top Metric Strip */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 md:grid-cols-5 gap-3.5">
         <div className="p-4 rounded-2xl bg-slate-900 border border-slate-800 space-y-1">
-          <span className="text-xs text-slate-400">Новые заявки</span>
+          <span className="text-xs text-slate-400">Нові заявки</span>
           <div className="text-2xl font-bold font-mono text-amber-400 tabular-nums">
             {newCount}
           </div>
-          <span className="text-[11px] text-slate-500">Ожидают звонка мастера</span>
+          <span className="text-[11px] text-slate-500">Потребують дзвінка</span>
         </div>
 
         <div className="p-4 rounded-2xl bg-slate-900 border border-slate-800 space-y-1">
-          <span className="text-xs text-slate-400">На подъемниках</span>
+          <span className="text-xs text-slate-400">Підтверджені</span>
+          <div className="text-2xl font-bold font-mono text-sky-400 tabular-nums">
+            {confirmedCount}
+          </div>
+          <span className="text-[11px] text-slate-500">Очікують заїзду</span>
+        </div>
+
+        <div className="p-4 rounded-2xl bg-slate-900 border border-slate-800 space-y-1">
+          <span className="text-xs text-slate-400">На підйомниках</span>
           <div className="text-2xl font-bold font-mono text-indigo-400 tabular-nums">
             {activeCount}
           </div>
-          <span className="text-[11px] text-slate-500">Автомобилей в работе</span>
+          <span className="text-[11px] text-slate-500">В роботі у боксах</span>
         </div>
 
         <div className="p-4 rounded-2xl bg-slate-900 border border-slate-800 space-y-1">
-          <span className="text-xs text-slate-400">Готовы к выдаче</span>
+          <span className="text-xs text-slate-400">Готові до видачі</span>
           <div className="text-2xl font-bold font-mono text-emerald-400 tabular-nums">
             {readyCount}
           </div>
-          <span className="text-[11px] text-slate-500">Клиенты уведомлены</span>
+          <span className="text-[11px] text-slate-500">Клієнти сповіщені</span>
         </div>
 
         <div className="p-4 rounded-2xl bg-slate-900 border border-slate-800 space-y-1">
-          <span className="text-xs text-slate-400">Всего записей</span>
+          <span className="text-xs text-slate-400">Всього записів</span>
           <div className="text-2xl font-bold font-mono text-white tabular-nums">
             {bookings.length}
           </div>
-          <span className="text-[11px] text-slate-500">В базе автосервиса</span>
+          <span className="text-[11px] text-slate-500">Загальна статистика</span>
         </div>
       </div>
 
@@ -148,21 +168,20 @@ export const STODashboard: React.FC = () => {
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Поиск по авто, имени или телефону..."
-            className="w-full pl-10 pr-4 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-white focus:outline-none focus:border-sky-500 placeholder:text-slate-500"
+            placeholder="Пошук за номером V8, клієнтом, VIN, авто..."
+            className="w-full pl-10 pr-3.5 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-white focus:outline-none focus:border-sky-500"
           />
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Status filter tabs */}
-          <div className="flex items-center gap-1 p-1 bg-slate-900 rounded-xl border border-slate-800 text-xs">
+        <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center bg-slate-900 border border-slate-800 rounded-xl p-1 text-xs">
             <button
               onClick={() => setFilterStatus('all')}
               className={`px-3 py-1 rounded-lg transition-colors font-medium ${
                 filterStatus === 'all' ? 'bg-slate-800 text-white' : 'text-slate-400 hover:text-white'
               }`}
             >
-              Все ({bookings.length})
+              Всі ({bookings.length})
             </button>
             <button
               onClick={() => setFilterStatus('new')}
@@ -170,7 +189,15 @@ export const STODashboard: React.FC = () => {
                 filterStatus === 'new' ? 'bg-amber-500/20 text-amber-300 font-semibold' : 'text-slate-400 hover:text-white'
               }`}
             >
-              Новые
+              Нові ({newCount})
+            </button>
+            <button
+              onClick={() => setFilterStatus('confirmed')}
+              className={`px-3 py-1 rounded-lg transition-colors font-medium ${
+                filterStatus === 'confirmed' ? 'bg-sky-600 text-white' : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              Підтверджені
             </button>
             <button
               onClick={() => setFilterStatus('in_progress')}
@@ -178,7 +205,7 @@ export const STODashboard: React.FC = () => {
                 filterStatus === 'in_progress' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'
               }`}
             >
-              В работе
+              В роботі
             </button>
             <button
               onClick={() => setFilterStatus('ready')}
@@ -186,7 +213,7 @@ export const STODashboard: React.FC = () => {
                 filterStatus === 'ready' ? 'bg-emerald-600 text-white' : 'text-slate-400 hover:text-white'
               }`}
             >
-              Готовы
+              Готові
             </button>
           </div>
 
@@ -194,7 +221,7 @@ export const STODashboard: React.FC = () => {
             onClick={fetchBookings}
             disabled={loading}
             className="p-2 text-slate-400 hover:text-white bg-slate-900 border border-slate-800 rounded-xl transition-colors"
-            title="Обновить список"
+            title="Оновити список заявок"
           >
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
           </button>
@@ -208,19 +235,19 @@ export const STODashboard: React.FC = () => {
             <thead>
               <tr className="border-b border-slate-800 bg-slate-950/60 text-slate-400 font-semibold uppercase tracking-wider text-[11px]">
                 <th className="py-3 px-4">№ Заявки</th>
-                <th className="py-3 px-4">Автомобиль</th>
-                <th className="py-3 px-4">Клиент / Телефон</th>
-                <th className="py-3 px-4">Услуги</th>
-                <th className="py-3 px-4">Время визита</th>
-                <th className="py-3 px-4">Статус</th>
-                <th className="py-3 px-4 text-right">Действия мастера</th>
+                <th className="py-3 px-4">Автомобіль</th>
+                <th className="py-3 px-4">Клієнт / Телефон</th>
+                <th className="py-3 px-4">Послуги та вартість</th>
+                <th className="py-3 px-4">Час візиту</th>
+                <th className="py-3 px-4">Статус та бокс</th>
+                <th className="py-3 px-4 text-right">Керування замовленням</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/80">
               {filtered.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="text-center py-12 text-slate-500">
-                    Заявок с выбранными параметрами не найдено.
+                    Заявок з обраними параметрами не знайдено.
                   </td>
                 </tr>
               ) : (
@@ -246,18 +273,27 @@ export const STODashboard: React.FC = () => {
                             {b.carBrand} {b.carModel}
                           </span>
                         </div>
-                        {b.carPlate && (
-                          <span className="text-[10px] font-mono bg-slate-950 px-1.5 py-0.5 rounded text-slate-400 border border-slate-800 mt-0.5 inline-block">
-                            {b.carPlate}
-                          </span>
-                        )}
+                        <div className="flex items-center gap-1 mt-0.5">
+                          {b.carPlate && (
+                            <span className="text-[10px] font-mono bg-slate-950 px-1.5 py-0.5 rounded text-slate-300 border border-slate-800">
+                              {b.carPlate}
+                            </span>
+                          )}
+                          {b.vinCode && (
+                            <span className="text-[10px] font-mono text-amber-300 bg-slate-950 px-1.5 py-0.5 rounded border border-amber-500/20">
+                              VIN: {b.vinCode}
+                            </span>
+                          )}
+                        </div>
                       </td>
 
                       <td className="py-3.5 px-4">
                         <div className="text-slate-200 font-medium">{b.clientName}</div>
                         <div className="text-[11px] text-slate-400 font-mono flex items-center gap-1">
                           <Phone className="w-3 h-3 text-slate-500" />
-                          <span>{b.clientPhone}</span>
+                          <a href={`tel:${b.clientPhone}`} className="hover:text-sky-300">
+                            {b.clientPhone}
+                          </a>
                         </div>
                       </td>
 
@@ -266,7 +302,7 @@ export const STODashboard: React.FC = () => {
                           {b.selectedServices.join(', ')}
                         </div>
                         {b.totalEstimatedCost && (
-                          <div className="text-[11px] text-emerald-400 font-mono mt-0.5">
+                          <div className="text-[11px] text-emerald-400 font-mono font-semibold mt-0.5">
                             {b.totalEstimatedCost}
                           </div>
                         )}
@@ -287,49 +323,54 @@ export const STODashboard: React.FC = () => {
                           {badge.label}
                         </span>
                         {b.assignedBox && b.status !== 'completed' && (
-                          <div className="text-[10px] text-slate-400 mt-1">
-                            {b.assignedBox}
+                          <div className="text-[10px] text-slate-400 mt-1 font-medium">
+                            🏢 {b.assignedBox}
                           </div>
                         )}
                       </td>
 
                       <td className="py-3.5 px-4 text-right">
                         <div className="flex items-center justify-end gap-1.5">
+                          {/* Next stage quick action button */}
                           {b.status === 'new' && (
                             <button
                               onClick={() => handleUpdateStatus(b.id, 'confirm')}
-                              className="px-2.5 py-1 bg-sky-500 hover:bg-sky-400 text-white font-medium rounded-lg text-[11px] transition-colors"
+                              className="px-2.5 py-1 bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold rounded-lg text-[11px] transition-colors"
+                              title="Підтвердити заявку"
                             >
-                              Принять
+                              Підтвердити
                             </button>
                           )}
 
                           {b.status === 'confirmed' && (
                             <button
                               onClick={() =>
-                                handleUpdateStatus(b.id, 'progress', 'Бокс #1 (Подъемник)')
+                                handleUpdateStatus(b.id, 'progress', 'Бокс #1 (Підйомник V8)')
                               }
-                              className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-500 text-white font-medium rounded-lg text-[11px] transition-colors"
+                              className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold rounded-lg text-[11px] transition-colors"
+                              title="Авто заїхало у бокс на підйомник"
                             >
-                              В бокс
+                              🔧 В бокс
                             </button>
                           )}
 
                           {b.status === 'in_progress' && (
                             <button
                               onClick={() => handleUpdateStatus(b.id, 'ready')}
-                              className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white font-medium rounded-lg text-[11px] transition-colors"
+                              className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-lg text-[11px] transition-colors"
+                              title="Роботи виконані, сповістити клієнта"
                             >
-                              Готово
+                              🎉 Готово
                             </button>
                           )}
 
                           {b.status === 'ready' && (
                             <button
                               onClick={() => handleUpdateStatus(b.id, 'complete')}
-                              className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium rounded-lg text-[11px] transition-colors"
+                              className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-emerald-300 font-semibold rounded-lg text-[11px] transition-colors border border-emerald-500/30"
+                              title="Видано клієнту та оплачено"
                             >
-                              Выдан
+                              🌟 Видано
                             </button>
                           )}
 
@@ -337,11 +378,13 @@ export const STODashboard: React.FC = () => {
                             onClick={() => {
                               setSelectedBooking(b);
                               setNoteInput(b.masterNotes || '');
+                              setCostInput(b.totalEstimatedCost || '');
+                              setSelectedBox(b.assignedBox || 'Бокс #1 (Підйомник V8)');
                             }}
-                            className="p-1 text-slate-400 hover:text-white hover:bg-slate-800 rounded transition-colors text-[11px]"
-                            title="Карточка заявки"
+                            className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white rounded-lg transition-colors text-[11px] font-medium"
+                            title="Повна картка заявки та керування статусами"
                           >
-                            Подробнее
+                            Керувати
                           </button>
                         </div>
                       </td>
@@ -354,48 +397,54 @@ export const STODashboard: React.FC = () => {
         </div>
       </div>
 
-      {/* Booking Details Modal / Side Sheet */}
+      {/* Booking Details Modal / Management Panel */}
       {selectedBooking && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
-          <div className="w-full max-w-xl bg-slate-900 border border-slate-800 rounded-3xl p-6 shadow-2xl space-y-4">
+          <div className="w-full max-w-xl bg-slate-900 border border-slate-800 rounded-3xl p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">
               <div>
                 <h3 className="text-base font-bold text-white flex items-center gap-2">
-                  <span>Заказ-наряд {selectedBooking.bookingNumber}</span>
+                  <span>Замовлення-наряд [{selectedBooking.bookingNumber}]</span>
                   <span className="text-xs font-mono text-sky-400">
                     {selectedBooking.carBrand} {selectedBooking.carModel}
                   </span>
                 </h3>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  Клиент: {selectedBooking.clientName} ({selectedBooking.clientPhone})
+                  Клієнт: {selectedBooking.clientName} ({selectedBooking.clientPhone})
                 </p>
               </div>
               <button
                 onClick={() => setSelectedBooking(null)}
-                className="p-2 text-slate-400 hover:text-white rounded-lg"
+                className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800"
               >
-                ✕
+                <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="space-y-3 text-xs">
-              <div className="grid grid-cols-2 gap-3 p-3 rounded-xl bg-slate-950 border border-slate-800">
+            <div className="space-y-3.5 text-xs">
+              <div className="grid grid-cols-2 gap-3 p-3.5 rounded-xl bg-slate-950 border border-slate-800">
                 <div>
-                  <span className="text-slate-500">Госномер:</span>
+                  <span className="text-slate-500">Держномер та VIN:</span>
                   <p className="font-mono text-white font-semibold">
-                    {selectedBooking.carPlate || 'Не указан'}
+                    {selectedBooking.carPlate || 'Не вказано'}
+                  </p>
+                  <p className="font-mono text-amber-300 text-[11px] mt-0.5">
+                    {selectedBooking.vinCode || 'VIN не вказано'}
                   </p>
                 </div>
                 <div>
-                  <span className="text-slate-500">Желаемое время:</span>
+                  <span className="text-slate-500">Бажаний час візиту:</span>
                   <p className="text-white font-semibold">
                     {selectedBooking.preferredDate}, {selectedBooking.preferredTimeSlot}
+                  </p>
+                  <p className="text-slate-400 text-[11px] mt-0.5">
+                    Поточний статус: <b>{statusBadges[selectedBooking.status]?.label}</b>
                   </p>
                 </div>
               </div>
 
               <div>
-                <span className="text-slate-400 font-medium">Список работ:</span>
+                <span className="text-slate-400 font-medium">Перелік обраних послуг:</span>
                 <ul className="list-disc pl-4 space-y-1 mt-1 text-slate-200">
                   {selectedBooking.selectedServices.map((s, idx) => (
                     <li key={idx}>{s}</li>
@@ -403,55 +452,122 @@ export const STODashboard: React.FC = () => {
                 </ul>
               </div>
 
+              {selectedBooking.symptomsDescription && (
+                <div className="p-3 bg-amber-500/10 border border-amber-500/20 rounded-xl text-amber-300">
+                  <span className="font-bold">⚠️ Скарги клієнта:</span> {selectedBooking.symptomsDescription}
+                </div>
+              )}
+
+              {/* Assignment: Box & Price */}
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-slate-300 font-medium mb-1">
+                    Призначити бокс / підйомник:
+                  </label>
+                  <select
+                    value={selectedBox}
+                    onChange={(e) => setSelectedBox(e.target.value)}
+                    className="w-full p-2 bg-slate-950 border border-slate-800 rounded-xl text-white focus:outline-none focus:border-sky-500"
+                  >
+                    <option value="Бокс #1 (Підйомник V8)">Бокс #1 (Підйомник V8)</option>
+                    <option value="Бокс #2 (Підвіска & ТО)">Бокс #2 (Підвіска & ТО)</option>
+                    <option value="Бокс #3 (Комп'ютерна діагностика)">Бокс #3 (Комп'ютерна діагностика)</option>
+                    <option value="Бокс #4 (Електрика & Мотори)">Бокс #4 (Електрика & Мотори)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-slate-300 font-medium mb-1">
+                    Розрахункова сума робіт:
+                  </label>
+                  <input
+                    type="text"
+                    value={costInput}
+                    onChange={(e) => setCostInput(e.target.value)}
+                    placeholder="наприклад: 2 400 ₴"
+                    className="w-full p-2 bg-slate-950 border border-slate-800 rounded-xl text-emerald-400 font-mono font-semibold focus:outline-none focus:border-sky-500"
+                  />
+                </div>
+              </div>
+
               <div>
                 <label className="block text-slate-300 font-medium mb-1">
-                  Заметка мастера / Согласование с клиентом:
+                  Нотатка шеф-майстра (стан деталей, рекомендації, погодження):
                 </label>
                 <textarea
-                  rows={3}
+                  rows={2}
                   value={noteInput}
                   onChange={(e) => setNoteInput(e.target.value)}
-                  placeholder="Например: Обнаружен износ передних колодок, согласовано с клиентом..."
+                  placeholder="наприклад: Виявлено знос сайлентблоків важелів, замінено фільтри Motul 5W-40..."
                   className="w-full p-2.5 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white focus:outline-none focus:border-sky-500"
                 />
               </div>
 
-              <div className="flex items-center justify-between pt-3 border-t border-slate-800">
-                <div className="flex items-center gap-2">
+              {/* Interactive Pipeline Actions */}
+              <div className="pt-3 border-t border-slate-800 space-y-2">
+                <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">
+                  Перевести заявку на наступний етап:
+                </span>
+
+                <div className="flex items-center gap-2 flex-wrap">
                   <button
                     onClick={() => {
-                      handleUpdateStatus(selectedBooking.id, 'confirm', undefined, noteInput);
+                      handleUpdateStatus(selectedBooking.id, 'confirm', selectedBox, noteInput);
                       setSelectedBooking(null);
                     }}
-                    className="px-3 py-1.5 bg-sky-500 hover:bg-sky-400 text-white rounded-lg font-medium text-xs"
+                    className="px-3 py-1.5 bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold rounded-xl text-xs shadow-lg shadow-sky-500/20"
                   >
-                    Подтвердить
+                    ✅ Підтвердити
                   </button>
+
                   <button
                     onClick={() => {
-                      handleUpdateStatus(selectedBooking.id, 'ready', undefined, noteInput);
+                      handleUpdateStatus(selectedBooking.id, 'progress', selectedBox, noteInput);
                       setSelectedBooking(null);
                     }}
-                    className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg font-medium text-xs"
+                    className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold rounded-xl text-xs shadow-lg shadow-indigo-600/20"
                   >
-                    Готово к выдаче
+                    🔧 Заїхав у бокс
                   </button>
+
                   <button
                     onClick={() => {
-                      handleUpdateStatus(selectedBooking.id, 'cancel', undefined, noteInput);
+                      handleUpdateStatus(selectedBooking.id, 'ready', selectedBox, noteInput);
                       setSelectedBooking(null);
                     }}
-                    className="px-3 py-1.5 bg-rose-600/80 hover:bg-rose-500 text-white rounded-lg font-medium text-xs"
+                    className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl text-xs shadow-lg shadow-emerald-600/20"
                   >
-                    Отклонить
+                    🎉 Готово до видачі
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      handleUpdateStatus(selectedBooking.id, 'complete', selectedBox, noteInput);
+                      setSelectedBooking(null);
+                    }}
+                    className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-emerald-300 font-semibold rounded-xl text-xs border border-emerald-500/30"
+                  >
+                    🌟 Видано та оплачено
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      handleUpdateStatus(selectedBooking.id, 'cancel', selectedBox, noteInput);
+                      setSelectedBooking(null);
+                    }}
+                    className="px-3 py-1.5 bg-rose-600/20 hover:bg-rose-600/40 text-rose-400 border border-rose-500/30 font-semibold rounded-xl text-xs"
+                  >
+                    ❌ Скасувати
                   </button>
                 </div>
+              </div>
 
+              <div className="flex justify-end pt-2">
                 <button
                   onClick={() => setSelectedBooking(null)}
-                  className="text-xs text-slate-400 hover:text-white"
+                  className="px-4 py-1.5 text-xs text-slate-400 hover:text-white bg-slate-800 rounded-xl"
                 >
-                  Закрыть
+                  Закрити
                 </button>
               </div>
             </div>
