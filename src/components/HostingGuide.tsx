@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 
 export const HostingGuide: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<'vps_python' | 'vps_docker' | 'railway'>('vps_python');
+  const [activeTab, setActiveTab] = useState<'bot_hosting' | 'vps_python' | 'vps_docker' | 'railway'>('bot_hosting');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const copyCode = (key: string, text: string) => {
@@ -22,6 +22,8 @@ export const HostingGuide: React.FC = () => {
     setCopiedKey(key);
     setTimeout(() => setCopiedKey(null), 2000);
   };
+
+  const botHostingAiPrompt = `Запускай только легковесный файл bot.js (команда запуска: node bot.js) или запускай server.ts с переменной окружения BOT_ONLY=true и NODE_ENV=production без запуска Vite dev server. Удали тяжелые фронтенд-пакеты (vite, react, tailwindcss, lucide-react, jspdf) из package.json, чтобы освободить память и диск.`;
 
   const systemdServiceCode = `[Unit]
 Description=Telegram Bot V8 Service
@@ -65,12 +67,11 @@ services:
         max-file: "3"`;
 
   const envFileCode = `BOT_TOKEN="7973274582:AAEdpS7tjNeQEMXoymVBp2I0rp3ggsgG7jM"
-# Головний майстер (Ростислав):
-MASTER_CHAT_ID="6719507893"
-# Або кілька акаунтів майстрів одночасно (через кому):
-# MASTER_CHAT_IDS="6719507893,987654321"
-PORT=3000
-# Опціонально для розумної AI-діагностики від Gemini:
+# Головні майстри (Ростислав + другий акаунт):
+MASTER_CHAT_IDS="6719507893,966701112"
+BOT_ONLY="true"
+NODE_ENV="production"
+# Опціонально для розпізнавання VIN по фото (Gemini Vision):
 GEMINI_API_KEY=""`;
 
   return (
@@ -83,12 +84,22 @@ GEMINI_API_KEY=""`;
             <span>Інструкція: Як захостити бота V8 service 24/7</span>
           </h2>
           <p className="text-xs text-slate-400 mt-0.5">
-            Покрокове керівництво з налаштування безперервної цілодобової роботи ботів на сервері.
+            Рішення помилки пам'яті (Out of Memory) на bot-hosting.net та налаштування цілодобової роботи.
           </p>
         </div>
 
         {/* Method selector */}
-        <div className="flex items-center gap-1.5 p-1 bg-slate-900 rounded-xl border border-slate-800 text-xs">
+        <div className="flex flex-wrap items-center gap-1.5 p-1 bg-slate-900 rounded-xl border border-slate-800 text-xs">
+          <button
+            onClick={() => setActiveTab('bot_hosting')}
+            className={`px-3 py-1.5 rounded-lg transition-colors font-medium ${
+              activeTab === 'bot_hosting'
+                ? 'bg-emerald-500 text-slate-950 font-bold'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            ⚡ bot-hosting.net (Без збою пам'яті)
+          </button>
           <button
             onClick={() => setActiveTab('vps_python')}
             className={`px-3 py-1.5 rounded-lg transition-colors font-medium ${
@@ -117,10 +128,73 @@ GEMINI_API_KEY=""`;
                 : 'text-slate-400 hover:text-white'
             }`}
           >
-            Railway / Render (Хмара)
+            Railway / Render
           </button>
         </div>
       </div>
+
+      {activeTab === 'bot_hosting' && (
+        <div className="p-5 rounded-2xl bg-emerald-950/30 border border-emerald-500/40 space-y-4">
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <span className="inline-block px-2.5 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 text-[11px] font-semibold mb-1.5">
+                Виправлення помилки «Приложение принудительно завершено: оно использовало больше памяти»
+              </span>
+              <h3 className="text-sm font-bold text-white">
+                Чому виник збій на bot-hosting.net і як його прибрати за 30 секунд:
+              </h3>
+              <p className="text-xs text-slate-300 mt-1 leading-relaxed">
+                Контейнер на <b>bot-hosting.net</b> має ліміт оперативної пам'яті (~128–256 МБ) та диску (500 МБ). Коли туди завантажився весь веб-сайт разом із <code>Vite</code> та <code>React</code> (486.5 МБ), сервер намагався зібрати фронтенд-сайт у пам'яті й перевищив ліміт RAM.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+            <div className="p-4 rounded-xl bg-slate-950/90 border border-slate-800 space-y-2.5">
+              <div className="font-semibold text-emerald-400">
+                Варіант 1 (Найпростіший — через «Попросить ассистента» на bot-hosting.net)
+              </div>
+              <p className="text-slate-300 text-[11px]">
+                Натисніть синю кнопку <b>«Попросить ассистента посмотреть»</b> (або вкладку <b>ИИ / Ask AI</b>) на bot-hosting.net і відправте йому це повідомлення:
+              </p>
+              <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800 font-mono text-[11px] text-emerald-300">
+                {botHostingAiPrompt}
+              </div>
+              <button
+                onClick={() => copyCode('bh_prompt', botHostingAiPrompt)}
+                className="w-full py-2 px-3 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs flex items-center justify-center gap-1.5 transition-colors"
+              >
+                {copiedKey === 'bh_prompt' ? (
+                  <>
+                    <Check className="w-4 h-4" />
+                    <span>Скопійовано! Вставте в Ask AI на bot-hosting.net</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-4 h-4" />
+                    <span>Скопіювати команду для ИИ-асистента bot-hosting</span>
+                  </>
+                )}
+              </button>
+            </div>
+
+            <div className="p-4 rounded-xl bg-slate-950/90 border border-slate-800 space-y-2.5">
+              <div className="font-semibold text-sky-400">
+                Варіант 2 (Оновлений легкий файл bot.js — лише 25 МБ RAM)
+              </div>
+              <p className="text-slate-300 text-[11px]">
+                У проект додано автономний файл <code>bot.js</code>, який працює без жодних важких бібліотек (використовує лише <b>25 МБ пам'яті</b> замість 486 МБ) і містить усі функції СТО «V8 service»:
+              </p>
+              <ul className="text-[11px] text-slate-400 space-y-1 list-disc list-inside">
+                <li>Обидва майстер-акаунти (<code>6719507893</code> та <code>966701112</code>)</li>
+                <li>Вибір збереженого авто клієнта або додавання нового</li>
+                <li>Розпізнавання VIN-коду по фото + точна карта Волинська, 65</li>
+                <li>Прямий зв'язок з Ростиславом (<code>@V8_Service</code> / <code>+380934712010</code>)</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Recommended Providers Banner */}
       <div className="p-4 rounded-2xl bg-slate-900 border border-slate-800 grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">

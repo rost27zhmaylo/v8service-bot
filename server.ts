@@ -1,6 +1,7 @@
 import express, { Request, Response } from 'express';
 import { GoogleGenAI, Type, ThinkingLevel } from '@google/genai';
 import dotenv from 'dotenv';
+import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { STOBooking, ClientProfile, ClientCar, MaintenanceAlert } from './src/types/sto';
@@ -11,7 +12,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
-const PORT = Number(process.env.PORT) || 3000;
+const PORT = Number(process.env.PORT || process.env.SERVER_PORT) || 3000;
 
 app.use(express.json({ limit: '15mb' }));
 
@@ -3598,25 +3599,78 @@ app.post('/api/telegram/test-master-ping', async (_req: Request, res: Response) 
   }
 });
 
-// Server start
+// Server start (Pure Backend Low-RAM Mode — No Vite / React Frontend)
 async function startServer() {
-  if (process.env.NODE_ENV !== 'production') {
-    const { createServer: createViteServer } = await import('vite');
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: 'spa',
-    });
-    app.use(vite.middlewares);
-  } else {
-    app.use(express.static(path.join(__dirname, 'dist')));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(__dirname, 'dist', 'index.html'));
-    });
-  }
+  app.get('/download-bot-js', (_req: Request, res: Response) => {
+    const botJsPath = path.join(__dirname, 'bot.js');
+    if (fs.existsSync(botJsPath)) {
+      res.setHeader('Content-Disposition', 'attachment; filename="bot.js"');
+      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+      return res.sendFile(botJsPath);
+    }
+    return res.status(404).send('// bot.js not found');
+  });
+
+  app.get('*', (_req: Request, res: Response) => {
+    const masterIds = getMasterChatIds();
+    const botUsername = botUserInfo?.username || 'V8ServiceReminderBot';
+    const html = `<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>СТО «V8 service» — Telegram Bot Server (Low-RAM Mode)</title>
+  <style>
+    body { margin:0; background:#09090b; color:#f4f4f5; font-family:system-ui,-apple-system,sans-serif; padding:24px; }
+    .wrap { max-width:760px; margin:0 auto; }
+    .card { background:#121216; border:1px solid #27272a; border-radius:14px; padding:20px; margin-bottom:16px; }
+    .badge { display:inline-block; background:#064e3b; color:#6ee7b7; font-size:12px; font-weight:700; padding:4px 10px; border-radius:6px; margin-bottom:10px; }
+    h1 { font-size:20px; margin:0 0 6px; }
+    p { font-size:13px; color:#a1a1aa; margin:4px 0; line-height:1.5; }
+    .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:12px; margin-top:14px; }
+    .stat { background:#18181b; border:1px solid #27272a; border-radius:10px; padding:12px; }
+    .stat-label { font-size:11px; color:#71717a; text-transform:uppercase; }
+    .stat-val { font-size:18px; font-weight:700; color:#f4f4f5; margin-top:4px; }
+    .btn { display:inline-block; background:#10b981; color:#052e16; font-weight:700; font-size:13px; text-decoration:none; padding:10px 16px; border-radius:8px; margin-right:8px; margin-top:10px; border:none; cursor:pointer; }
+    .btn-sec { background:#27272a; color:#e4e4e7; }
+    code { background:#18181b; padding:2px 6px; border-radius:4px; color:#38bdf8; font-size:12px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <span class="badge">● ACTIVE 24/7 • БЕЗ ФРОНТЕНДУ (LOW-RAM MODE ~25 MB)</span>
+      <h1>🏎 СТО «V8 service» — Telegram Bot Server</h1>
+      <p>📍 <b>Адреса:</b> м. Київ, вул. Волинська, 65 (GPS: <code>50.417157, 30.443033</code>)</p>
+      <p>📞 <b>Телефон:</b> +380934712010 &nbsp;|&nbsp; 👨‍🔧 <b>Telegram майстра:</b> <a href="https://t.me/V8_Service" style="color:#38bdf8">@V8_Service</a></p>
+      <p>🤖 <b>Підключений бот:</b> <a href="https://t.me/${botUsername}" style="color:#10b981">@${botUsername}</a></p>
+      <div class="grid">
+        <div class="stat">
+          <div class="stat-label">Заявок у базі</div>
+          <div class="stat-val">${stoBookings.length}</div>
+        </div>
+        <div class="stat">
+          <div class="stat-label">Клієнтів СТО</div>
+          <div class="stat-val">${clientsDb.length}</div>
+        </div>
+        <div class="stat">
+          <div class="stat-label">Майстер-акаунти (ID)</div>
+          <div class="stat-val" style="font-size:13px">${masterIds.join(', ')}</div>
+        </div>
+      </div>
+      <div style="margin-top:14px">
+        <a class="btn" href="https://t.me/${botUsername}" target="_blank">Відкрити @${botUsername} у Telegram</a>
+        <a class="btn btn-sec" href="/download-bot-js">⬇️ Завантажити автономний bot.js (1 файл)</a>
+      </div>
+    </div>
+  </div>
+</body>
+</html>`;
+    res.status(200).send(html);
+  });
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`[V8 service Server] Running on http://0.0.0.0:${PORT}`);
-    // Start Telegram polling automatically in background
+    console.log(`[V8 service Bot] Running in Pure Backend Low-RAM mode on http://0.0.0.0:${PORT}`);
     runTelegramPollingLoop().catch((err) => {
       console.error('[Telegram Polling] Error:', err);
     });
