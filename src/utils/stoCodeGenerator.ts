@@ -12,7 +12,7 @@ const MASTER_CHAT_ID = process.env.MASTER_CHAT_ID || "";
 const STO_NAME = "V8 service";
 const STO_ADDRESS = "м. Київ, вул. Волинська, 65";
 const STO_PHONE = "+380934712010";
-const GOOGLE_MAPS_URL = "https://www.google.com/maps/dir/?api=1&destination=50.4262,30.4527";
+const GOOGLE_MAPS_URL = "https://www.google.com/maps/dir/?api=1&destination=50.417157,30.443033";
 
 // 1. Client Bot
 const clientBot = new Bot(CLIENT_BOT_TOKEN);
@@ -298,7 +298,7 @@ MASTER_CHAT_ID = os.getenv("MASTER_CHAT_ID", "")
 STO_NAME = "V8 service"
 STO_ADDRESS = "м. Київ, вул. Волинська, 65"
 STO_PHONE = "+380934712010"
-GOOGLE_MAPS_URL = "https://www.google.com/maps/dir/?api=1&destination=50.4262,30.4527"
+GOOGLE_MAPS_URL = "https://www.google.com/maps/dir/?api=1&destination=50.417157,30.443033"
 
 client_bot = Bot(token=CLIENT_BOT_TOKEN)
 dp = Dispatcher()

@@ -21,17 +21,20 @@ export const STOMapModal: React.FC<STOMapModalProps> = ({ isOpen, onClose }) => 
   const [travelMinutes, setTravelMinutes] = useState<number | null>(null);
   const [isLocating, setIsLocating] = useState(false);
 
+  const [geoError, setGeoError] = useState<string | null>(null);
+
   if (!isOpen) return null;
 
-  const V8_LAT = 50.4262;
-  const V8_LNG = 30.4527;
+  const V8_LAT = 50.417157;
+  const V8_LNG = 30.443033;
   const googleMapsRouteUrl = `https://www.google.com/maps/dir/?api=1&destination=${V8_LAT},${V8_LNG}`;
   const wazeRouteUrl = `https://waze.com/ul?ll=${V8_LAT},${V8_LNG}&navigate=yes`;
 
   // Calculate distance from user's location
   const handleCalculateRoute = () => {
+    setGeoError(null);
     if (!navigator.geolocation) {
-      window.open(googleMapsRouteUrl, '_blank');
+      setGeoError('Геолокація не підтримується. Натисніть «Побудувати маршрут в Google Maps» нижче.');
       return;
     }
 
@@ -59,7 +62,7 @@ export const STOMapModal: React.FC<STOMapModalProps> = ({ isOpen, onClose }) => 
       },
       () => {
         setIsLocating(false);
-        window.open(googleMapsRouteUrl, '_blank');
+        setGeoError('Не вдалося визначити вашу геолокацію — скористайтеся кнопкою Google Maps або Waze нижче.');
       },
       { timeout: 7000 }
     );
@@ -107,7 +110,7 @@ export const STOMapModal: React.FC<STOMapModalProps> = ({ isOpen, onClose }) => 
 
           <div className="relative z-10 flex items-center justify-between">
             <span className="px-2.5 py-1 rounded-md bg-slate-900/90 text-[11px] font-mono text-sky-300 border border-slate-800">
-              Координати: 50.4262° N, 30.4527° E
+              Координати: 50.417157° N, 30.443033° E
             </span>
             <span className="px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-400 text-[11px] border border-emerald-500/20 font-medium">
               Відчинено сьогодні до 20:00
@@ -142,6 +145,11 @@ export const STOMapModal: React.FC<STOMapModalProps> = ({ isOpen, onClose }) => 
               </span>
             </div>
             <span className="text-[11px] text-sky-400 font-semibold">Київський трафік</span>
+          </div>
+        )}
+        {geoError && (
+          <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-300">
+            {geoError}
           </div>
         )}
 

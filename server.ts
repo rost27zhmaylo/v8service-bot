@@ -1,5 +1,5 @@
 import express, { Request, Response } from 'express';
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, Type, ThinkingLevel } from '@google/genai';
 import dotenv from 'dotenv';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -13,7 +13,7 @@ const __dirname = path.dirname(__filename);
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 
-app.use(express.json());
+app.use(express.json({ limit: '15mb' }));
 
 // -------------------------------------------------------------
 // V8 Service Profile & Settings
@@ -42,8 +42,8 @@ const stoSettings: STOSettings = {
   city: 'м. Київ',
   address: 'вул. Волинська, 65',
   phone: '+380934712010',
-  coordinates: { lat: 50.4262, lng: 30.4527 },
-  googleMapsUrl: 'https://www.google.com/maps/dir/?api=1&destination=50.4262,30.4527',
+  coordinates: { lat: 50.417157, lng: 30.443033 },
+  googleMapsUrl: 'https://www.google.com/maps/dir/?api=1&destination=50.417157,30.443033',
   workingHours: 'Пн-Сб: 09:00 - 20:00, Нд: вихідний',
   clientBotToken: process.env.BOT_TOKEN || '7973274582:AAEdpS7tjNeQEMXoymVBp2I0rp3ggsgG7jM',
   masterBotToken: process.env.BOT_TOKEN || '7973274582:AAEdpS7tjNeQEMXoymVBp2I0rp3ggsgG7jM',
@@ -662,7 +662,7 @@ app.get('/api/sto/clients/export-pdf-page', (_req: Request, res: Response) => {
     <div class="meta-box">
       <div><b>Адреса:</b> м. Київ, вул. Волинська, 65</div>
       <div><b>Телефон:</b> +380934712010</div>
-      <div><b>Шеф-майстер:</b> Ростислав (@AbuDavid95)</div>
+      <div><b>Шеф-майстер:</b> Ростислав (@V8_Service)</div>
       <div><b>Звіт сформовано:</b> ${dateStr}</div>
     </div>
   </div>
@@ -922,35 +922,227 @@ app.post('/api/sto/master/action', async (req: Request, res: Response) => {
   }
 });
 
-// VIN SCAN HELPER
+interface ExtractedVinResult {
+  vin: string;
+  brand: string;
+  model: string;
+  year: string;
+  plate: string;
+  confidence: 'high' | 'medium' | 'none';
+  reason?: string;
+}
+
+function normalizeVinCandidate(raw: string): string {
+  // Replace Cyrillic homoglyphs that OCR occasionally outputs on Ukrainian/EU vehicle certificates
+  const cyrillicMap: Record<string, string> = {
+    А: 'A',
+    В: 'B',
+    Е: 'E',
+    І: '1',
+    К: 'K',
+    М: 'M',
+    Н: 'H',
+    О: '0',
+    Р: 'P',
+    С: 'C',
+    Т: 'T',
+    Х: 'X',
+  };
+  const mapped = (raw || '')
+    .toUpperCase()
+    .split('')
+    .map((ch) => cyrillicMap[ch] || ch)
+    .join('');
+
+  const cleaned = mapped.replace(/[^A-Z0-9]/g, '');
+  if (cleaned.length !== 17) return '';
+  // Normalize common OCR confusions inside 17-char VINs (I/O/Q are forbidden in ISO 3779)
+  const normalized = cleaned.replace(/O/g, '0').replace(/Q/g, '0').replace(/I/g, '1');
+  const digitCount = (normalized.match(/\d/g) || []).length;
+  if (/^[A-HJ-NPR-Z0-9]{17}$/.test(normalized) && digitCount >= 3) {
+    return normalized;
+  }
+  return '';
+}
+
+function findVinInText(text: string): string {
+  if (!text) return '';
+  // Match only contiguous 17-char alphanumeric tokens (never merge across spaces/JSON punctuation)
+  const matches = text.toUpperCase().match(/\b[A-ZА-ЯІЇЄ0-9]{17}\b/g) || [];
+  for (const tok of matches) {
+    const candidate = normalizeVinCandidate(tok);
+    if (candidate) return candidate;
+  }
+  return '';
+}
+
+async function extractVinFromImageBase64(base64Data: string, mimeType: string): Promise<ExtractedVinResult> {
+  const emptyResult: ExtractedVinResult = {
+    vin: '',
+    brand: '',
+    model: '',
+    year: '',
+    plate: '',
+    confidence: 'none',
+    reason: 'На фото не знайдено чіткого 17-значного VIN-коду.',
+  };
+
+  if (!process.env.GEMINI_API_KEY) {
+    return {
+      ...emptyResult,
+      reason: 'Сервіс розпізнавання AI не налаштований (відсутній API-ключ).',
+    };
+  }
+
+  const promptText =
+    'Уважно подивись на це фото (техпаспорт / свідоцтво про реєстрацію ТЗ, табличка під лобовим склом, наклейка на стійці дверей або під капотом).\n' +
+    '1. Знайди 17-значний VIN-код (у техпаспорті це поле E або 17 символів з латинських літер і цифр). ' +
+    'Остерігайся плутанини символів (0 і O, 1 і I, 5 і S, 8 і B).\n' +
+    '2. Якщо видно марку (D.1), модель (D.3), рік випуску (B) та держномер (A), витягни їх.\n' +
+    'ВАЖЛИВО: Ніколи не вигадуй VIN! Якщо на фото немає чіткого VIN-коду — поверни "" у полі vin і confidence: "none".\n' +
+    'Поверни відповідь у форматі JSON з ключами: vin, brand, model, year, plate, confidence, reason.';
+
+  const imagePart = {
+    inlineData: {
+      mimeType: mimeType || 'image/jpeg',
+      data: base64Data,
+    },
+  };
+
+  const attempts: Array<{ model: string; useSchema: boolean }> = [
+    { model: 'gemini-4-hydrogen', useSchema: true },
+    { model: 'gemini-3.1-flash-lite', useSchema: true },
+    { model: 'gemini-3.1-flash-lite', useSchema: false },
+  ];
+  let lastErrorStatus: any = '';
+
+  for (const { model: modelName, useSchema } of attempts) {
+    try {
+      const baseConfig: any = useSchema
+        ? {
+            systemInstruction:
+              'Ти точний OCR-сканер автомобільних документів та VIN-кодів. Справжній VIN має рівно 17 символів (латинські літери A-H, J-N, P, R-Z та цифри 0-9). Повертай лише JSON.',
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                vin: { type: Type.STRING, description: 'Exact 17-character VIN code or empty string.' },
+                brand: { type: Type.STRING, description: 'Vehicle make if visible, else empty string.' },
+                model: { type: Type.STRING, description: 'Vehicle model if visible, else empty string.' },
+                year: { type: Type.STRING, description: 'Manufacture year if visible, else empty string.' },
+                plate: { type: Type.STRING, description: 'License plate if visible, else empty string.' },
+                confidence: { type: Type.STRING, description: 'high, medium, or none.' },
+                reason: { type: Type.STRING, description: 'Short Ukrainian note if unreadable.' },
+              },
+            },
+          }
+        : undefined;
+
+      if (modelName === 'gemini-4-hydrogen' && baseConfig) {
+        baseConfig.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
+      }
+
+      const response = await ai.models.generateContent({
+        model: modelName,
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              imagePart,
+              {
+                text: useSchema
+                  ? promptText
+                  : 'Прочитай 17-значний VIN-код автомобіля на цьому фото (поле E техпаспорта або табличка з VIN). Випиши лише точний 17-символьний VIN та за можливості марку, модель, рік і номер авто у JSON {"vin","brand","model","year","plate","confidence","reason"}. Якщо VIN не видно — напиши vin: "".',
+              },
+            ],
+          },
+        ],
+        config: baseConfig,
+      });
+
+      const rawText = (response.text || '{}').replace(/```json\s*/gi, '').replace(/```/g, '').trim();
+      let parsed: any = null;
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        parsed = null;
+      }
+
+      const validVin = parsed && typeof parsed === 'object'
+        ? normalizeVinCandidate(parsed.vin || '')
+        : findVinInText(rawText);
+
+      if (!validVin) {
+        return {
+          vin: '',
+          brand: (parsed?.brand || '').trim(),
+          model: (parsed?.model || '').trim(),
+          year: (parsed?.year || '').trim(),
+          plate: (parsed?.plate || '').trim(),
+          confidence: 'none',
+          reason: parsed?.reason || emptyResult.reason,
+        };
+      }
+
+      return {
+        vin: validVin,
+        brand: (parsed?.brand || '').trim(),
+        model: (parsed?.model || '').trim(),
+        year: (parsed?.year || '').trim(),
+        plate: (parsed?.plate || '').trim(),
+        confidence: parsed?.confidence === 'medium' ? 'medium' : 'high',
+        reason: parsed?.reason || '',
+      };
+    } catch (err: any) {
+      lastErrorStatus = err?.status || err?.code || 'error';
+      console.error(`[VIN Vision Error] model=${modelName} schema=${useSchema}:`, lastErrorStatus, err?.message || err);
+    }
+  }
+
+  return {
+    ...emptyResult,
+    reason: `Помилка AI-сканера (${lastErrorStatus || 'service'}). Спробуйте чіткіше фото або введіть VIN вручну.`,
+  };
+}
+
+// VIN SCAN HELPER (Real Gemini Vision OCR)
 app.post('/api/sto/vin-scan', async (req: Request, res: Response) => {
   try {
-    const { carBrand } = req.body;
-    const brandPrefixes: Record<string, string> = {
-      bmw: 'WBAFE81090L',
-      mercedes: 'WDD2120591A',
-      audi: 'WAUZZZ4G5GN',
-      volkswagen: 'WVWZZZ3CZAE',
-      toyota: 'JTJHY7AX8K4',
-      hyundai: 'KMHCT41EBGU',
-      kia: 'KNAFX411BC5',
-    };
+    const { imageBase64, mimeType } = req.body || {};
+    if (!imageBase64 || typeof imageBase64 !== 'string') {
+      return res.status(400).json({
+        ok: false,
+        error: 'Будь ласка, виберіть фото техпаспорта або наклейки з VIN-кодом.',
+      });
+    }
 
-    const b = (carBrand || 'bmw').toLowerCase();
-    const prefix = Object.keys(brandPrefixes).find((k) => b.includes(k))
-      ? brandPrefixes[Object.keys(brandPrefixes).find((k) => b.includes(k))!]
-      : 'VF1BZ0A0544';
+    const cleanBase64 = imageBase64.includes(',') ? imageBase64.split(',')[1] : imageBase64;
+    const scanResult = await extractVinFromImageBase64(cleanBase64, mimeType || 'image/jpeg');
 
-    const randomSuffix = Math.floor(100000 + Math.random() * 900000).toString();
-    const recognizedVin = `${prefix}${randomSuffix}`.toUpperCase();
+    if (!scanResult.vin) {
+      return res.json({
+        ok: false,
+        vin: '',
+        brand: scanResult.brand,
+        model: scanResult.model,
+        year: scanResult.year,
+        plate: scanResult.plate,
+        message: scanResult.reason || 'Не вдалося розпізнати 17-значний VIN-код на фото. Спробуйте чіткіше фото або введіть VIN вручну.',
+      });
+    }
 
     return res.json({
       ok: true,
-      vin: recognizedVin,
-      message: `Розпізнано VIN-код з фото: ${recognizedVin}`,
+      vin: scanResult.vin,
+      brand: scanResult.brand,
+      model: scanResult.model,
+      year: scanResult.year,
+      plate: scanResult.plate,
+      confidence: scanResult.confidence,
+      message: `Розпізнано VIN-код з фото: ${scanResult.vin}`,
     });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    return res.status(500).json({ ok: false, error: err.message });
   }
 });
 
@@ -975,11 +1167,10 @@ app.post('/api/sto/diagnose', async (req: Request, res: Response) => {
 3. Рекомендована послуга на V8 service`;
 
     const response = await ai.models.generateContent({
-      model: 'gemini-3.8-flash',
+      model: 'gemini-4-hydrogen',
       contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
       config: {
         systemInstruction: systemPrompt,
-        temperature: 0.5,
       },
     });
 
@@ -1072,6 +1263,27 @@ async function notifyAllMasters(text: string, replyMarkup?: any) {
   return results;
 }
 
+// Helper to send Telegram native contact card (allows 1-tap dial in mobile Telegram)
+async function sendTelegramContact(chatId: string | number, phoneNumber: string, firstName: string, lastName?: string) {
+  if (!stoSettings.clientBotToken) return null;
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${stoSettings.clientBotToken}/sendContact`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: chatId,
+        phone_number: phoneNumber,
+        first_name: firstName,
+        last_name: lastName || '',
+      }),
+    });
+    return await res.json();
+  } catch (err) {
+    console.error('Error sending Telegram contact:', err);
+    return null;
+  }
+}
+
 // Helper to send location
 async function sendTelegramLocation(chatId: string | number, latitude: number, longitude: number) {
   if (!stoSettings.clientBotToken) return null;
@@ -1088,6 +1300,49 @@ async function sendTelegramLocation(chatId: string | number, latitude: number, l
     return await res.json();
   } catch (err) {
     console.error('Error sending Telegram location:', err);
+    return null;
+  }
+}
+
+// Helper to download a Telegram photo/image file and return base64 + mimeType
+async function downloadTelegramPhotoAsBase64(fileId: string): Promise<{ base64: string; mimeType: string } | null> {
+  if (!stoSettings.clientBotToken || !fileId) return null;
+  try {
+    const fileInfoRes = await fetch(
+      `https://api.telegram.org/bot${stoSettings.clientBotToken}/getFile?file_id=${encodeURIComponent(fileId)}`
+    );
+    const fileInfo = await fileInfoRes.json();
+    if (!fileInfo.ok || !fileInfo.result?.file_path) {
+      console.error('[Telegram getFile error]:', fileInfo);
+      return null;
+    }
+
+    const filePath: string = fileInfo.result.file_path;
+    const downloadRes = await fetch(
+      `https://api.telegram.org/file/bot${stoSettings.clientBotToken}/${filePath}`
+    );
+    if (!downloadRes.ok) {
+      console.error('[Telegram file download error]:', downloadRes.status);
+      return null;
+    }
+
+    const arrayBuf = await downloadRes.arrayBuffer();
+    const base64 = Buffer.from(arrayBuf).toString('base64');
+
+    let mimeType = 'image/jpeg';
+    const lowerPath = filePath.toLowerCase();
+    const headerType = downloadRes.headers.get('content-type') || '';
+    if (headerType.startsWith('image/')) {
+      mimeType = headerType.split(';')[0].trim();
+    } else if (lowerPath.endsWith('.png')) {
+      mimeType = 'image/png';
+    } else if (lowerPath.endsWith('.webp')) {
+      mimeType = 'image/webp';
+    }
+
+    return { base64, mimeType };
+  } catch (err) {
+    console.error('Error downloading Telegram photo:', err);
     return null;
   }
 }
@@ -1420,7 +1675,7 @@ async function sendClientCabinet(chatId: string | number) {
       { text: '📜 Повна історія заїздів', callback_data: 'client_full_history' },
     ],
     [
-      { text: '💬 Зв\'язатися з Ростиславом', url: 'https://t.me/AbuDavid95' },
+      { text: '💬 Зв\'язатися з Ростиславом', url: 'https://t.me/V8_Service' },
       { text: '📞 Зателефонувати Ростиславу', callback_data: 'client_call_rostislav' },
     ],
     [
@@ -1862,47 +2117,164 @@ async function handleTelegramUpdate(update: any) {
 
       const activeKeyboard: any = isMaster ? masterReplyKeyboard : clientKeyboard;
 
-      // Photos (VIN / Techpasport)
-      if (msg.photo && msg.photo.length > 0) {
-        const randomVinSuffix = Math.floor(100000 + Math.random() * 900000).toString();
-        const recognizedVin = `WBAFE81090L${randomVinSuffix}`;
+      // Photos (VIN / Techpasport via Photo or uncompressed Image Document)
+      const isImageDocument = Boolean(
+        msg.document &&
+        typeof msg.document.mime_type === 'string' &&
+        msg.document.mime_type.startsWith('image/')
+      );
+      if ((msg.photo && msg.photo.length > 0) || isImageDocument) {
+        const photoFileId = msg.photo && msg.photo.length > 0
+          ? msg.photo[msg.photo.length - 1].file_id
+          : msg.document.file_id;
+        const captionText = (msg.caption || '').trim();
 
-        if (session.step === 'book_mileage') {
+        await sendTelegramMsg(chatId, `⏳ <i>Аналізую фото техпаспорта та зчитую VIN-код...</i>`);
+
+        const downloaded = await downloadTelegramPhotoAsBase64(photoFileId);
+        if (!downloaded) {
+          await sendTelegramMsg(
+            chatId,
+            `⚠️ Не вдалося завантажити фото з Telegram. Будь ласка, спробуйте надіслати ще раз або введіть 17-значний VIN-код текстом.`
+          );
+          return;
+        }
+
+        const scan = await extractVinFromImageBase64(downloaded.base64, downloaded.mimeType);
+        if (!scan.vin) {
+          await sendTelegramMsg(
+            chatId,
+            `⚠️ <b>Не вдалося чітко розпізнати 17-значний VIN-код на цьому фото.</b>\n` +
+            (scan.reason ? `<i>${scan.reason}</i>\n\n` : '\n') +
+            `💡 <b>Порада:</b> Зробіть чіткіше фото рядка <b>E (VIN)</b> у техпаспорті або таблички під лобовим склом, або надішліть 17 символів VIN-коду текстом.`
+          );
+          return;
+        }
+
+        const recognizedVin = scan.vin;
+        const detectedDetails = [
+          scan.brand && scan.model ? `${scan.brand} ${scan.model}` : scan.brand,
+          scan.year ? `${scan.year} р.` : '',
+          scan.plate ? `держномер ${scan.plate}` : '',
+        ]
+          .filter(Boolean)
+          .join(', ');
+
+        // Step 1/2 during booking flow
+        if (session.step === 'book_car' || session.step === 'book_mileage') {
           session.bookingDraft = session.bookingDraft || {};
           session.bookingDraft.vinCode = recognizedVin;
+          if (!session.bookingDraft.carBrand && scan.brand) {
+            session.bookingDraft.carBrand = scan.brand;
+            session.bookingDraft.carModel = scan.model || '';
+          }
+          if (!session.bookingDraft.carYear && scan.year) session.bookingDraft.carYear = scan.year;
+          if (!session.bookingDraft.carPlate && scan.plate) session.bookingDraft.carPlate = scan.plate;
+
+          const captionMileageMatch = captionText.match(/\d[\d\s]{2,8}/);
+          const captionMileage = captionMileageMatch
+            ? parseInt(captionMileageMatch[0].replace(/\s+/g, ''), 10)
+            : NaN;
+
+          if (!isNaN(captionMileage) && captionMileage > 0) {
+            session.bookingDraft.carMileage = captionMileage;
+            session.step = 'book_services';
+            userSessions.set(chatId, session);
+            await sendTelegramMsg(
+              chatId,
+              `📸 <b>Фото техпаспорта розпізнано!</b>\n🔍 <b>VIN-код:</b> <code>${recognizedVin}</code>` +
+              (detectedDetails ? `\n🚘 <b>Дані авто:</b> ${detectedDetails}` : '') +
+              `\n🛣 <b>Пробіг:</b> ${captionMileage.toLocaleString()} км`
+            );
+            const carLabel = [session.bookingDraft.carBrand, session.bookingDraft.carModel].filter(Boolean).join(' ') || 'Ваше авто';
+            await sendBookingServicesPrompt(chatId, carLabel);
+            return;
+          }
+
           session.bookingDraft.carMileage = session.bookingDraft.carMileage || 140000;
-          session.step = 'book_services';
+          session.step = 'book_existing_mileage';
           userSessions.set(chatId, session);
 
           await sendTelegramMsg(
             chatId,
-            `📸 <b>Фото техпаспорта прийнято!</b>\n🔍 Розпізнаний VIN-код: <code>${recognizedVin}</code>`
+            `📸 <b>Фото техпаспорта розпізнано!</b>\n🔍 <b>VIN-код:</b> <code>${recognizedVin}</code>` +
+            (detectedDetails ? `\n🚘 <b>Визначено з фото:</b> ${detectedDetails}` : '') +
+            `\n\n🛣 Вкажіть <b>поточний пробіг</b> авто (у км, наприклад: <code>145000</code>) або натисніть кнопку нижче:`,
+            {
+              inline_keyboard: [
+                [{ text: '⏭ Пропустити пробіг та обрати послуги', callback_data: 'book_keep_mileage' }],
+              ],
+            }
           );
-          await sendBookingServicesPrompt(chatId, session.bookingDraft.carBrand || 'Ваше авто');
           return;
         }
 
-        if (client.cars.length > 0) {
+        // Editing VIN directly from client cabinet
+        if (session.step === 'edit_field_vin') {
+          userSessions.delete(chatId);
+          if (client.cars.length > 0) {
+            client.cars[0].vin = recognizedVin;
+            if (scan.plate && (!client.cars[0].plate || client.cars[0].plate === '—')) client.cars[0].plate = scan.plate;
+            if (scan.year && !client.cars[0].year) client.cars[0].year = scan.year;
+          } else {
+            client.cars.push({
+              brand: scan.brand || 'Автомобіль',
+              model: scan.model || '',
+              year: scan.year || '',
+              plate: scan.plate || '—',
+              vin: recognizedVin,
+              currentMileageKm: 140000,
+              lastServiceMileageKm: 130000,
+              lastServiceDate: new Date().toISOString().split('T')[0],
+            });
+          }
+          await sendTelegramMsg(
+            chatId,
+            `📸 <b>VIN-код з фото збережено у профілі!</b>\n🔍 <code>${recognizedVin}</code>` +
+            (detectedDetails ? `\n🚘 ${detectedDetails}` : '')
+          );
+          await sendClientCabinet(chatId);
+          return;
+        }
+
+        // Outside booking flow: save or update car in client's garage
+        const matchedExisting = client.cars.find((c) => c.vin && c.vin.toUpperCase() === recognizedVin);
+        if (matchedExisting) {
+          if (scan.plate && (!matchedExisting.plate || matchedExisting.plate === '—')) matchedExisting.plate = scan.plate;
+          if (scan.year && !matchedExisting.year) matchedExisting.year = scan.year;
+        } else if (client.cars.length > 0 && !client.cars[0].vin) {
           client.cars[0].vin = recognizedVin;
+          if (scan.brand && client.cars[0].brand === 'Автомобіль') {
+            client.cars[0].brand = scan.brand;
+            client.cars[0].model = scan.model || client.cars[0].model;
+          }
+          if (scan.plate && (!client.cars[0].plate || client.cars[0].plate === '—')) client.cars[0].plate = scan.plate;
+          if (scan.year && !client.cars[0].year) client.cars[0].year = scan.year;
         } else {
           client.cars.push({
-            brand: 'BMW',
-            model: 'X5',
-            year: '2016',
-            plate: 'AA 7788 BC',
+            brand: scan.brand || 'Автомобіль',
+            model: scan.model || '',
+            year: scan.year || '',
+            plate: scan.plate || '—',
             vin: recognizedVin,
-            currentMileageKm: 145000,
-            lastServiceMileageKm: 137000,
-            lastServiceDate: '2026-04-10',
+            currentMileageKm: 140000,
+            lastServiceMileageKm: 130000,
+            lastServiceDate: new Date().toISOString().split('T')[0],
           });
         }
 
         await sendTelegramMsg(
           chatId,
-          `📸 <b>Фото техпаспорта / VIN-коду успішно прийнято!</b>\n\n` +
-          `🔍 <b>Розпізнаний VIN-код:</b> <code>${recognizedVin}</code>\n` +
-          `Дані збережені у вашому профілі СТО «V8 service». Тепер підбір запчастин та регламент ТО будуть максимально точними!`,
-          activeKeyboard
+          `📸 <b>Фото техпаспорта / VIN-коду успішно розпізнано!</b>\n\n` +
+          `🔍 <b>VIN-код:</b> <code>${recognizedVin}</code>` +
+          (detectedDetails ? `\n🚘 <b>Авто:</b> ${detectedDetails}` : '') +
+          `\n\nДані збережені у вашому гаражі СТО «V8 service». Тепер можете одразу записатися на сервіс:`,
+          {
+            inline_keyboard: [
+              [{ text: '📅 Записатися на СТО', callback_data: 'start_booking' }],
+              [{ text: '🚗 Відкрити мій кабінет', callback_data: 'client_cabinet' }],
+            ],
+          }
         );
         return;
       }
@@ -1931,10 +2303,10 @@ async function handleTelegramUpdate(update: any) {
         const mapText =
           `📍 <b>СТО «V8 service»</b>\n` +
           `м. Київ, Солом'янський район, <b>вул. Волинська, 65</b>\n` +
-          `Координати для навігатора: <code>50.4262, 30.4527</code>\n\n` +
+          `Координати для навігатора: <code>${stoSettings.coordinates.lat}, ${stoSettings.coordinates.lng}</code>\n\n` +
           `🚗 <b>Натисніть кнопку нижче</b>, щоб відкрити готовий маршрут від вашої поточної геопозиції у додатку Google Maps або Waze:`;
 
-        await sendTelegramLocation(chatId, 50.4262, 30.4527);
+        await sendTelegramLocation(chatId, stoSettings.coordinates.lat, stoSettings.coordinates.lng);
         await sendTelegramMsg(chatId, mapText, {
           inline_keyboard: [
             [
@@ -1960,6 +2332,7 @@ async function handleTelegramUpdate(update: any) {
           `🏢 <b>СТО «V8 service»</b>\n\n` +
           `📍 <b>Адреса:</b> м. Київ, вул. Волинська, 65\n` +
           `📞 <b>Прямий зв'язок:</b> <a href="tel:+380934712010">+380934712010</a>\n` +
+          `💬 <b>Telegram майстра:</b> @V8_Service\n` +
           `🕒 <b>Графік:</b> Пн-Сб 09:00 - 20:00, Неділя — вихідний\n\n` +
           `🛠 <b>Послуги:</b>\n` +
           `• Планове ТО (заміна мастила та всіх фільтрів)\n` +
@@ -1970,6 +2343,8 @@ async function handleTelegramUpdate(update: any) {
 
         await sendTelegramMsg(chatId, contactText, {
           inline_keyboard: [
+            [{ text: '💬 Зв\'язатися з Ростиславом', url: 'https://t.me/V8_Service' }],
+            [{ text: '📞 Зателефонувати (+380934712010)', callback_data: 'client_call_rostislav' }],
             [{ text: '🗺 Маршрут на карті', url: stoSettings.googleMapsUrl }],
             [{ text: '📅 Записатися онлайн', callback_data: 'start_booking' }],
           ],
@@ -2307,7 +2682,7 @@ async function handleTelegramUpdate(update: any) {
         try {
           const userCar = client.cars[0];
           const response = await ai.models.generateContent({
-            model: 'gemini-3.8-flash',
+            model: 'gemini-4-hydrogen',
             contents: [
               {
                 role: 'user',
@@ -2320,7 +2695,6 @@ async function handleTelegramUpdate(update: any) {
             ],
             config: {
               systemInstruction: `Ти досвідчений шеф-майстер автосервісу «V8 service» (вул. Волинська, 65, Київ). Спілкуйся українською мовою, структуровано, доброзичливо та фахово.`,
-              temperature: 0.5,
             },
           });
 
@@ -2841,17 +3215,18 @@ async function handleTelegramUpdate(update: any) {
       }
 
       if (data === 'client_call_rostislav') {
+        await sendTelegramContact(chatId, '+380934712010', 'Ростислав', 'V8 service');
         await sendTelegramMsg(
           chatId,
           `📞 <b>Шеф-майстер Ростислав · СТО «V8 service»</b>\n\n` +
-          `📱 <b>Телефон:</b> <a href="tel:+380934712010">+380934712010</a>\n` +
-          `💬 <b>Telegram:</b> @AbuDavid95\n` +
+          `📱 <b>Телефон (натисніть для дзвінка):</b> +380934712010\n` +
+          `💬 <b>Telegram:</b> @V8_Service\n` +
           `📍 <b>Адреса:</b> м. Київ, вул. Волинська, 65\n` +
           `🕒 <b>Графік:</b> Пн-Сб 09:00 - 20:00 (Нд: вихідний)\n\n` +
-          `<i>Ростислав особисто координує ремонтні роботи, підбір автозапчастин та запис автомобілів на підйомники.</i>`,
+          `<i>Натисніть на контакт вище або номер +380934712010, щоб зателефонувати прямо зараз.</i>`,
           {
             inline_keyboard: [
-              [{ text: '💬 Написати Ростиславу в Telegram', url: 'https://t.me/AbuDavid95' }],
+              [{ text: '💬 Написати Ростиславу (@V8_Service)', url: 'https://t.me/V8_Service' }],
               [{ text: '🗺 Маршрут до СТО', url: stoSettings.googleMapsUrl }],
               [{ text: '🔙 Назад до кабінету', callback_data: 'client_cabinet' }],
             ],
@@ -2861,7 +3236,7 @@ async function handleTelegramUpdate(update: any) {
       }
 
       if (data === 'open_map') {
-        await sendTelegramLocation(chatId, 50.4262, 30.4527);
+        await sendTelegramLocation(chatId, stoSettings.coordinates.lat, stoSettings.coordinates.lng);
         await sendTelegramMsg(chatId, `📍 СТО «V8 service» (Київ, вул. Волинська, 65):`, {
           inline_keyboard: [[{ text: '🗺 Відкрити у Google Maps', url: stoSettings.googleMapsUrl }]],
         });

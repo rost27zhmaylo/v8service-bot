@@ -108,6 +108,7 @@ export const STOSimulator: React.FC<STOSimulatorProps> = ({ onBookingCreated }) 
 
   const [clientInput, setClientInput] = useState('');
   const [isClientTyping, setIsClientTyping] = useState(false);
+  const vinFileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Booking Wizard Step Machine
   const [bookingStep, setBookingStep] = useState<
@@ -530,40 +531,10 @@ export const STOSimulator: React.FC<STOSimulatorProps> = ({ onBookingCreated }) 
     }
 
     if (action === 'choose_vin_photo') {
-      setIsClientTyping(true);
-      setTimeout(async () => {
-        setIsClientTyping(false);
-        try {
-          const res = await fetch('/api/sto/vin-scan', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ carBrand: wizardData.carBrand }),
-          });
-          const data = await res.json();
-          const recognized = data.vin || 'WBAFE81090L987654';
-          setWizardData((prev) => ({ ...prev, vinCode: recognized, vinPhoto: 'photo_tech_passport.jpg' }));
-          setBookingStep('service_select');
-
-          addClientBotMessage(
-            `📷 <b>Фото техпаспорта отримано!</b>\n` +
-            `✨ Штучний інтелект розпізнав VIN-код: <code>${recognized}</code>\n\n` +
-            `Оберіть необхідні роботи на V8 service:`,
-            [
-              [
-                { text: '🛢️ ТО та заміна мастила', action: 'wizard_pick_service', payload: 'Заміна мастила та фільтрів (ТО)' },
-                { text: '⚡ Ремонт двигуна V6 / V8', action: 'wizard_pick_service', payload: 'Діагностика двигуна V6/V8' },
-              ],
-              [
-                { text: '🛑 Гальмівна система', action: 'wizard_pick_service', payload: 'Заміна гальмівних колодок' },
-                { text: '🔧 Діагностика ходової', action: 'wizard_pick_service', payload: 'Діагностика ходової частини' },
-              ],
-            ]
-          );
-        } catch {
-          setBookingStep('service_select');
-          addClientBotMessage('Фото збережено для майстра. Оберіть необхідні послуги:');
-        }
-      }, 1000);
+      if (vinFileInputRef.current) {
+        vinFileInputRef.current.value = '';
+        vinFileInputRef.current.click();
+      }
       return;
     }
 
@@ -693,6 +664,7 @@ export const STOSimulator: React.FC<STOSimulatorProps> = ({ onBookingCreated }) 
         `🆘 <b>Екстрена допомога та контакти V8 service:</b>\n\n` +
         `📍 <b>Адреса:</b> м. Київ, вул. Волинська, 65\n` +
         `📞 <b>Телефон майстра:</b> <a href="tel:+380934712010">+380934712010</a>\n` +
+        `💬 <b>Telegram майстра:</b> <a href="https://t.me/V8_Service" target="_blank" rel="noreferrer">@V8_Service</a>\n` +
         `🚨 <b>Евакуатор V8:</b> подача по Києву до 30 хв (знижка 20% при ремонті у нас)\n` +
         `🕒 <b>Графік роботи:</b> Пн-Сб з 09:00 до 20:00`,
         [
@@ -961,8 +933,100 @@ export const STOSimulator: React.FC<STOSimulatorProps> = ({ onBookingCreated }) 
               <div ref={clientEndRef} />
             </div>
 
+            {/* Hidden VIN Photo Upload Input */}
+            <input
+              ref={vinFileInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                const reader = new FileReader();
+                reader.onload = async () => {
+                  const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+                  if (!dataUrl) return;
+                  setClientMessages((prev) => [
+                    ...prev,
+                    {
+                      id: `u_photo_${Date.now()}`,
+                      sender: 'user',
+                      text: `📸 [Фото: ${file.name}]`,
+                      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+                    },
+                  ]);
+                  setIsClientTyping(true);
+                  try {
+                    const res = await fetch('/api/sto/vin-scan', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({
+                        imageBase64: dataUrl,
+                        mimeType: file.type || 'image/jpeg',
+                        carBrand: wizardData.carBrand,
+                      }),
+                    });
+                    const data = await res.json();
+                    setIsClientTyping(false);
+                    if (data.ok && data.vin) {
+                      setWizardData((prev) => ({
+                        ...prev,
+                        carBrand: prev.carBrand || data.brand || 'Автомобіль',
+                        carModel: prev.carModel || data.model || '',
+                        vinCode: data.vin,
+                        vinPhoto: file.name,
+                      }));
+                      setBookingStep('service_select');
+                      addClientBotMessage(
+                        `📷 <b>Фото техпаспорта розпізнано!</b>\n` +
+                        `✨ VIN-код: <code>${data.vin}</code>` +
+                        (data.brand ? `\n🚘 Авто: ${data.brand} ${data.model || ''}` : '') +
+                        `\n\nОберіть необхідні роботи на V8 service:`,
+                        [
+                          [
+                            { text: '🛢️ ТО та заміна мастила', action: 'wizard_pick_service', payload: 'Заміна мастила та фільтрів (ТО)' },
+                            { text: '⚡ Ремонт двигуна V6 / V8', action: 'wizard_pick_service', payload: 'Діагностика двигуна V6/V8' },
+                          ],
+                          [
+                            { text: '🛑 Гальмівна система', action: 'wizard_pick_service', payload: 'Заміна гальмівних колодок' },
+                            { text: '🔧 Діагностика ходової', action: 'wizard_pick_service', payload: 'Діагностика ходової частини' },
+                          ],
+                        ]
+                      );
+                    } else {
+                      addClientBotMessage(
+                        `⚠️ <b>Не вдалося зчитати VIN-код із фото.</b>\n` +
+                        `${data.message || 'Спробуйте чіткіше фото техпаспорта (рядок E) або введіть VIN вручну.'}`,
+                        [
+                          [{ text: '📸 Спробувати інше фото', action: 'choose_vin_photo' }],
+                          [{ text: '✍️ Ввести VIN вручну', action: 'choose_vin_manual' }],
+                        ]
+                      );
+                    }
+                  } catch {
+                    setIsClientTyping(false);
+                    addClientBotMessage('Помилка розпізнавання фото. Спробуйте ввести VIN вручну або повторіть спробу.');
+                  }
+                };
+                reader.readAsDataURL(file);
+              }}
+            />
+
             {/* Input Bar */}
             <div className="p-2.5 bg-[#17212b] border-t border-[#0e1621] flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  if (vinFileInputRef.current) {
+                    vinFileInputRef.current.value = '';
+                    vinFileInputRef.current.click();
+                  }
+                }}
+                title="Завантажити фото техпаспорта / VIN"
+                className="p-2 rounded-xl bg-slate-800 text-sky-400 hover:bg-slate-700 transition-colors shrink-0"
+              >
+                <Camera className="w-4 h-4" />
+              </button>
               <input
                 type="text"
                 value={clientInput}
