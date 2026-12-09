@@ -66,7 +66,7 @@ services:
         max-size: "10m"
         max-file: "3"`;
 
-  const envFileCode = `BOT_TOKEN="7973274582:AAEdpS7tjNeQEMXoymVBp2I0rp3ggsgG7jM"
+  const envFileCode = `BOT_TOKEN="YOUR_TELEGRAM_BOT_TOKEN_HERE"
 # Головні майстри (Ростислав + другий акаунт):
 MASTER_CHAT_IDS="6719507893,966701112"
 BOT_ONLY="true"

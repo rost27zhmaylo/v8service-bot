@@ -33,7 +33,7 @@ export default function App() {
     username: 'V8ServiceReminderBot',
     description: 'Офіційний Telegram-бот автосервісу V8 service (Київ, вул. Волинська, 65). Запис на СТО, VIN-код, розрахунок ТО, маршрут на карті та пульт майстра.',
     about: 'Автосервіс повного циклу у Києві. Тел: +380934712010.',
-    token: '7973274582:AAEdpS7tjNeQEMXoymVBp2I0rp3ggsgG7jM',
+    token: '',
     isVerified: true,
     aiEnabled: true,
     aiPersona: 'Ти майстер-приймальник київського СТО V8 service. Спілкуйся виключно українською мовою. Допомагай клієнтам записатися на ремонт, дізнатися ціни та маршрут до нашого автосервісу на вул. Волинська, 65.',

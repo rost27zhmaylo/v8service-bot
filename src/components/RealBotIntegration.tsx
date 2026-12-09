@@ -24,7 +24,7 @@ interface RealBotIntegrationProps {
 }
 
 export const RealBotIntegration: React.FC<RealBotIntegrationProps> = ({ bot, setBot }) => {
-  const [tokenInput, setTokenInput] = useState(bot.token || '7973274582:AAEdpS7tjNeQEMXoymVBp2I0rp3ggsgG7jM');
+  const [tokenInput, setTokenInput] = useState(bot.token || '');
   const [isVerifying, setIsVerifying] = useState(false);
   const [verifyError, setVerifyError] = useState<string | null>(null);
   const [verifySuccess, setVerifySuccess] = useState<string | null>(null);
@@ -222,7 +222,7 @@ export const RealBotIntegration: React.FC<RealBotIntegrationProps> = ({ bot, set
                 </span>
               </div>
               <p className="text-xs text-slate-300 mt-0.5">
-                Бот: <a href="https://t.me/V8ServiceReminderBot" target="_blank" rel="noreferrer" className="text-sky-400 font-mono font-bold hover:underline">@V8ServiceReminderBot</a> (ID: 7973274582) · Майстер-чати: <span className="font-mono text-emerald-400 font-bold">{masterIds.join(', ')}</span>
+                Бот: <a href="https://t.me/V8ServiceReminderBot" target="_blank" rel="noreferrer" className="text-sky-400 font-mono font-bold hover:underline">@V8ServiceReminderBot</a> · Майстер-чати: <span className="font-mono text-emerald-400 font-bold">{masterIds.join(', ')}</span>
               </p>
             </div>
           </div>
