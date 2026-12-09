@@ -4,10 +4,7 @@
 // ============================================================================
 
 import 'dotenv/config';
-import express, { Request, Response } from 'express';
-import fs from 'fs';
-import path from 'path';
-import { fileURLToPath } from 'url';
+import express, { Request, Response, NextFunction } from 'express';
 import {
   startV8Bot,
   getV8BotInfo,
@@ -16,15 +13,22 @@ import {
   STO_CONFIG,
 } from './index.js';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-
 const BOT_TOKEN = process.env.BOT_TOKEN || process.env.CLIENT_BOT_TOKEN || '';
 
 const app = express();
+app.disable('x-powered-by');
 const PORT = Number(process.env.PORT || process.env.SERVER_PORT) || 3000;
 
-app.use(express.json({ limit: '5mb' }));
+app.use(express.json({ limit: '1mb' }));
+
+// Security headers for public status & health endpoints
+app.use((_req: Request, res: Response, next: NextFunction) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+  res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'");
+  next();
+});
 
 function escapeHtml(value: unknown): string {
   return String(value ?? '')
@@ -34,38 +38,23 @@ function escapeHtml(value: unknown): string {
     .replace(/"/g, '&quot;');
 }
 
-// Health check API
+// Health check API (no PII, no secrets, no raw admin chat IDs)
 app.get('/api/health', (_req: Request, res: Response) => {
-  const db = getV8Database();
   const botInfo = getV8BotInfo();
   res.json({
     ok: true,
     botConfigured: Boolean(BOT_TOKEN),
     station: STO_CONFIG.stationName,
     botUsername: botInfo?.username || 'V8ServiceReminderBot',
-    clientsCount: db.clients.length,
-    bookingsCount: db.bookings.length,
-    mastersCount: getMasterChatIds().length,
     uptimeSec: Math.round(process.uptime()),
   });
 });
 
-// Download standalone index.js / bot.js for bot-hosting.net (contains zero secrets)
-app.get(['/download-index-js', '/download-bot-js'], (_req: Request, res: Response) => {
-  const indexPath = path.join(__dirname, 'index.js');
-  if (fs.existsSync(indexPath)) {
-    res.setHeader('Content-Disposition', 'attachment; filename="index.js"');
-    res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
-    return res.sendFile(indexPath);
-  }
-  return res.status(404).send('// index.js not found');
-});
-
-// Lightweight HTML Status Dashboard (zero frontend build required)
+// Lightweight HTML Status Dashboard (no secrets, no raw admin IDs, no source downloads)
 app.get('*', (_req: Request, res: Response) => {
   const db = getV8Database();
   const botInfo = getV8BotInfo();
-  const masterIds = getMasterChatIds();
+  const masterCount = getMasterChatIds().length;
   const botUsername = escapeHtml(botInfo?.username || 'V8ServiceReminderBot');
   const totalCars = db.clients.reduce(
     (sum: number, c: { cars?: unknown[] }) => sum + (Array.isArray(c.cars) ? c.cars.length : 0),
@@ -93,7 +82,6 @@ app.get('*', (_req: Request, res: Response) => {
     .stat-label { font-size:11px; color:#71717a; text-transform:uppercase; }
     .stat-val { font-size:18px; font-weight:700; color:#f4f4f5; margin-top:4px; }
     .btn { display:inline-block; background:#10b981; color:#052e16; font-weight:700; font-size:13px; text-decoration:none; padding:10px 16px; border-radius:8px; margin-right:8px; margin-top:12px; }
-    .btn-sec { background:#27272a; color:#e4e4e7; }
     code { background:#18181b; padding:2px 6px; border-radius:4px; color:#38bdf8; font-size:12px; }
   </style>
 </head>
@@ -102,7 +90,7 @@ app.get('*', (_req: Request, res: Response) => {
     <div class="card">
       <span class="badge">${statusBadge}</span>
       <h1>🏎 СТО «${escapeHtml(STO_CONFIG.stationName)}» — Telegram Bot Server</h1>
-      <p>📍 <b>Адреса:</b> ${escapeHtml(STO_CONFIG.city)}, ${escapeHtml(STO_CONFIG.address)} (GPS: <code>50.417157, 30.443033</code>)</p>
+      <p>📍 <b>Адреса:</b> ${escapeHtml(STO_CONFIG.city)}, ${escapeHtml(STO_CONFIG.address)}</p>
       <p>📞 <b>Телефон:</b> <code>${escapeHtml(STO_CONFIG.phone)}</code> &nbsp;|&nbsp; 👨‍🔧 <b>Майстер:</b> <a href="${escapeHtml(STO_CONFIG.masterTelegram)}" style="color:#38bdf8">${escapeHtml(STO_CONFIG.masterUsername)}</a></p>
       <p>🤖 <b>Telegram-бот:</b> <a href="https://t.me/${botUsername}" style="color:#10b981">@${botUsername}</a></p>
       <div class="grid">
@@ -119,13 +107,12 @@ app.get('*', (_req: Request, res: Response) => {
           <div class="stat-val">${db.bookings.length}</div>
         </div>
         <div class="stat">
-          <div class="stat-label">Майстри (ID)</div>
-          <div class="stat-val" style="font-size:13px">${escapeHtml(masterIds.join(', '))}</div>
+          <div class="stat-label">Підключено майстрів</div>
+          <div class="stat-val">${masterCount}</div>
         </div>
       </div>
       <div style="margin-top:14px">
         <a class="btn" href="https://t.me/${botUsername}" target="_blank" rel="noopener noreferrer">Відкрити @${botUsername}</a>
-        <a class="btn btn-sec" href="/download-index-js">⬇️ Завантажити index.js</a>
       </div>
     </div>
   </div>

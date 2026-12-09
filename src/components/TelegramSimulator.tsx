@@ -390,11 +390,10 @@ export const TelegramSimulator: React.FC<TelegramSimulatorProps> = ({ bot }) => 
                     </div>
                   )}
 
-                  {/* Render HTML content safely */}
-                  <div
-                    className="leading-relaxed whitespace-pre-wrap select-text text-[13.5px]"
-                    dangerouslySetInnerHTML={{ __html: msg.text }}
-                  />
+                  {/* Render text content safely */}
+                  <div className="leading-relaxed whitespace-pre-wrap select-text text-[13.5px]">
+                    {msg.text.replace(/<[^>]+>/g, '')}
+                  </div>
 
                   {/* Timestamp & read check */}
                   <div

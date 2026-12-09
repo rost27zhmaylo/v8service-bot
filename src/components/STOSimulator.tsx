@@ -889,10 +889,9 @@ export const STOSimulator: React.FC<STOSimulatorProps> = ({ onBookingCreated }) 
                       </div>
                     )}
 
-                    <div
-                      className="leading-relaxed whitespace-pre-wrap select-text text-[13px]"
-                      dangerouslySetInnerHTML={{ __html: msg.text }}
-                    />
+                    <div className="leading-relaxed whitespace-pre-wrap select-text text-[13px]">
+                      {msg.text.replace(/<[^>]+>/g, '')}
+                    </div>
 
                     <div className="flex items-center justify-end gap-1 mt-1 text-[10px] text-slate-400 tabular-nums">
                       <span>{msg.timestamp}</span>
@@ -1097,10 +1096,9 @@ export const STOSimulator: React.FC<STOSimulatorProps> = ({ onBookingCreated }) 
                         : 'bg-[#1e2030] text-white rounded-bl-xs border border-indigo-900/40'
                     }`}
                   >
-                    <div
-                      className="leading-relaxed whitespace-pre-wrap select-text text-[13px]"
-                      dangerouslySetInnerHTML={{ __html: msg.text }}
-                    />
+                    <div className="leading-relaxed whitespace-pre-wrap select-text text-[13px]">
+                      {msg.text.replace(/<[^>]+>/g, '')}
+                    </div>
 
                     <div className="flex items-center justify-end gap-1 mt-1 text-[10px] text-slate-400 tabular-nums">
                       <span>{msg.timestamp}</span>

@@ -547,7 +547,14 @@ function formatDateUk(isoOrDate) {
 // ----------------------------------------------------------------------------
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+function getBotToken() {
+  return process.env.BOT_TOKEN || process.env.CLIENT_BOT_TOKEN || BOT_TOKEN || '';
+}
+
 async function tgCall(method, payload = {}, options = {}) {
+  const token = getBotToken();
+  if (!token) return { ok: false, description: 'BOT_TOKEN is not configured' };
+
   const maxAttempts = options.retries ?? 3;
   const chatIdForLog = payload?.chat_id ?? '';
 
@@ -557,7 +564,7 @@ async function tgCall(method, payload = {}, options = {}) {
       const timeoutMs = method === 'getUpdates' ? 35000 : 15000;
       const timer = setTimeout(() => controller.abort(), timeoutMs);
 
-      const res = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/${method}`, {
+      const res = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -650,7 +657,8 @@ async function sendPhoto(chatId, fileId, caption, replyMarkup) {
 }
 
 async function sendDocumentBuffer(chatId, filename, bufferOrString, mimeType, caption) {
-  if (!chatId) return { ok: false, skipped: true };
+  const token = getBotToken();
+  if (!chatId || !token) return { ok: false, skipped: true };
   const maxAttempts = 3;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -666,7 +674,7 @@ async function sendDocumentBuffer(chatId, filename, bufferOrString, mimeType, ca
 
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 25000);
-      const res = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/sendDocument`, {
+      const res = await fetch(`https://api.telegram.org/bot${token}/sendDocument`, {
         method: 'POST',
         body: formData,
         signal: controller.signal,
@@ -717,13 +725,15 @@ async function notifyAllMasters(text, replyMarkup, photoFileId = '') {
 // 6. Optional Gemini Vision VIN OCR (when user sends photo of техпаспорт)
 // ----------------------------------------------------------------------------
 async function tryExtractVinFromPhoto(fileId) {
-  if (!GEMINI_API_KEY || !fileId) return null;
+  const token = getBotToken();
+  const apiKey = process.env.GEMINI_API_KEY || GEMINI_API_KEY;
+  if (!apiKey || !fileId || !token) return null;
   try {
     const fileRes = await tgCall('getFile', { file_id: fileId });
-    const filePath = fileRes?.result?.file_path;
-    if (!filePath) return null;
+    const filePath = String(fileRes?.result?.file_path || '');
+    if (!filePath || filePath.includes('..') || !/^[a-zA-Z0-9._/-]+$/.test(filePath)) return null;
 
-    const imgResp = await fetch(`https://api.telegram.org/file/bot${BOT_TOKEN}/${filePath}`);
+    const imgResp = await fetch(`https://api.telegram.org/file/bot${token}/${filePath}`);
     if (!imgResp.ok) return null;
     const base64Data = Buffer.from(await imgResp.arrayBuffer()).toString('base64');
 
@@ -731,10 +741,13 @@ async function tryExtractVinFromPhoto(fileId) {
     for (const model of models) {
       try {
         const gRes = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${GEMINI_API_KEY}`,
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
           {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+              'Content-Type': 'application/json',
+              'x-goog-api-key': apiKey,
+            },
             body: JSON.stringify({
               contents: [
                 {
@@ -952,8 +965,12 @@ function formatToReminderForCar(car) {
 // 9. CSV Export (UTF-8 with BOM \uFEFF + semicolon ; for Excel & Google Sheets)
 // ----------------------------------------------------------------------------
 function csvCell(val) {
-  const s = String(val ?? '').replace(/\r?\n/g, ' ').trim();
-  if (s.includes(';') || s.includes('"')) {
+  let s = String(val ?? '').replace(/\r?\n/g, ' ').trim();
+  // Neutralize Excel / Sheets formula injection (=, +, -, @, tab, CR)
+  if (/^[=+\-@\t\r]/.test(s)) {
+    s = `'${s}`;
+  }
+  if (s.includes(';') || s.includes('"') || s.startsWith("'")) {
     return `"${s.replace(/"/g, '""')}"`;
   }
   return s;
@@ -1226,15 +1243,40 @@ async function executeCarAction(chatId, action, carIdx) {
 // ----------------------------------------------------------------------------
 // 11. Strict Step-by-Step FSM Flow (1 question = 1 field, save ONLY on confirm)
 // ----------------------------------------------------------------------------
-function getSession(chatId) {
-  if (!sessions.has(chatId)) {
-    sessions.set(chatId, { step: 'IDLE', draft: {} });
+const SESSION_TTL_MS = 2 * 60 * 60 * 1000;
+const MAX_SESSIONS = 2000;
+
+function pruneExpiredSessions() {
+  const now = Date.now();
+  for (const [k, s] of sessions.entries()) {
+    if (now - (s.updatedAt || 0) > SESSION_TTL_MS) {
+      sessions.delete(k);
+    }
   }
-  return sessions.get(chatId);
+  if (sessions.size > MAX_SESSIONS) {
+    const excess = sessions.size - MAX_SESSIONS;
+    let removed = 0;
+    for (const k of sessions.keys()) {
+      sessions.delete(k);
+      if (++removed >= excess) break;
+    }
+  }
+}
+
+function getSession(chatId) {
+  if (sessions.size > 500) pruneExpiredSessions();
+  const existing = sessions.get(chatId);
+  if (!existing || Date.now() - (existing.updatedAt || 0) > SESSION_TTL_MS) {
+    const fresh = { step: 'IDLE', draft: {}, updatedAt: Date.now() };
+    sessions.set(chatId, fresh);
+    return fresh;
+  }
+  existing.updatedAt = Date.now();
+  return existing;
 }
 
 function resetSession(chatId) {
-  sessions.set(chatId, { step: 'IDLE', draft: {} });
+  sessions.set(chatId, { step: 'IDLE', draft: {}, updatedAt: Date.now() });
 }
 
 async function startStrictCarFsm(chatId, mode = 'booking') {
